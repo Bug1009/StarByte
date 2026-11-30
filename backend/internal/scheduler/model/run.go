@@ -13,6 +13,8 @@ const (
 	RunFailed   = "failed"
 	RunRetrying = "retrying"
 	RunDead     = "dead"
+	// 超时是独立终态：任务已 hang，重试只会重复占用调度位。
+	RunTimeout = "timeout"
 )
 
 type Run struct {
