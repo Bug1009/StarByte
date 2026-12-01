@@ -162,16 +162,16 @@ func (s *financeService) Get(ctx context.Context, viewer, id uuid.UUID, scope *r
 }
 
 func (s *financeService) List(ctx context.Context, viewer uuid.UUID, req *dto.ListRecordRequest, scope *rbacModel.DataScopeCondition) ([]*dto.RecordResponse, int64, int, int, error) {
-	rows, total, err := s.rows.List(ctx, req, rewriteScope(scope, viewer))
+	if req == nil {
+		req = &dto.ListRecordRequest{}
+	}
+	// 先归一化再查询，保证返回的分页信息与仓库实际执行的 limit/offset 一致。
+	page, size := repo.NormalizePage(req.Page, req.PageSize)
+	normalized := *req
+	normalized.Page, normalized.PageSize = page, size
+	rows, total, err := s.rows.List(ctx, &normalized, rewriteScope(scope, viewer))
 	if err != nil {
 		return nil, 0, 0, 0, fmt.Errorf("list finance records: %w", err)
-	}
-	page, size := req.Page, req.PageSize
-	if page <= 0 {
-		page = 1
-	}
-	if size <= 0 {
-		size = 20
 	}
 	out := make([]*dto.RecordResponse, 0, len(rows))
 	for i := range rows {

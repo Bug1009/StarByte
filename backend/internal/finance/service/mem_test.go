@@ -15,6 +15,7 @@ type memRepo struct {
 	recs map[uuid.UUID]*model.Record
 	cats map[uuid.UUID]*model.Category
 
+	lastListReq     *dto.ListRecordRequest
 	lastExportReq   *dto.ListRecordRequest
 	lastExportScope *rbacModel.DataScopeCondition
 	lastExportLimit int
@@ -71,9 +72,10 @@ func (m *memRepo) GetNamed(ctx context.Context, id uuid.UUID) (*model.RecordName
 	return m.namedOf(row), nil
 }
 
-func (m *memRepo) List(_ context.Context, _ *dto.ListRecordRequest, _ *rbacModel.DataScopeCondition) ([]model.RecordNamed, int64, error) {
+func (m *memRepo) List(_ context.Context, req *dto.ListRecordRequest, _ *rbacModel.DataScopeCondition) ([]model.RecordNamed, int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.lastListReq = req
 	out := make([]model.RecordNamed, 0, len(m.recs))
 	for _, row := range m.recs {
 		out = append(out, *m.namedOf(row))
