@@ -4,12 +4,40 @@ import (
 	"bytes"
 	"encoding/csv"
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/Yogdunana/StarByte/backend/internal/export/dto"
 	"github.com/Yogdunana/StarByte/backend/pkg/response"
 	"github.com/xuri/excelize/v2"
 )
+
+// sanitizeCSVCell neutralizes spreadsheet formula injection: cells starting
+// with = + @ TAB CR, or with - that is not a plain number, are prefixed with a
+// single quote so Excel/Sheets/LibreOffice render them as text. The stored row
+// data is untouched; only the exported CSV is escaped.
+func sanitizeCSVCell(v string) string {
+	if v == "" {
+		return v
+	}
+	switch v[0] {
+	case '=', '+', '@', '\t', '\r':
+		return "'" + v
+	case '-':
+		if _, err := strconv.ParseFloat(v, 64); err != nil {
+			return "'" + v
+		}
+	}
+	return v
+}
+
+func sanitizeCSVRow(row []string) []string {
+	out := make([]string, len(row))
+	for i, v := range row {
+		out[i] = sanitizeCSVCell(v)
+	}
+	return out
+}
 
 func buildCSV(req *dto.TableExportRequest) ([]byte, error) {
 	var buf bytes.Buffer
@@ -18,7 +46,7 @@ func buildCSV(req *dto.TableExportRequest) ([]byte, error) {
 	}
 	w := csv.NewWriter(&buf)
 	w.Comma = csvComma(req.Delimiter)
-	if err := w.Write(req.Columns); err != nil {
+	if err := w.Write(sanitizeCSVRow(req.Columns)); err != nil {
 		return nil, response.NewError(response.CodeInternalError, "生成 CSV 失败")
 	}
 	n := len(req.Columns)
@@ -29,7 +57,7 @@ func buildCSV(req *dto.TableExportRequest) ([]byte, error) {
 				line[i] = row[i]
 			}
 		}
-		if err := w.Write(line); err != nil {
+		if err := w.Write(sanitizeCSVRow(line)); err != nil {
 			return nil, response.NewError(response.CodeInternalError, "生成 CSV 失败")
 		}
 	}
