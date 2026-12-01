@@ -58,6 +58,53 @@ func TestCSV_BOMAndDelimiter(t *testing.T) {
 	assert.Contains(t, body, "张三;技术部")
 }
 
+func TestCSV_NeutralizesFormulaInjection(t *testing.T) {
+	req := &dto.TableExportRequest{
+		Filename: "inject",
+		Columns:  []string{"payload", "=SUM(A1:A2)"},
+		Rows: [][]string{
+			{"=cmd|' /C calc'!A0", "+1+1"},
+			{"@SUM(1,1)", "-2+3+cmd|' /C calc'!A0"},
+			{"-12.5", "normal"},
+		},
+	}
+	raw, err := buildCSV(req)
+	require.NoError(t, err)
+
+	records, err := csv.NewReader(bytes.NewReader(raw[3:])).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, records, 4)
+
+	assert.Equal(t, "'=SUM(A1:A2)", records[0][1], "表头同样需要转义")
+	assert.Equal(t, "'=cmd|' /C calc'!A0", records[1][0])
+	assert.Equal(t, "'+1+1", records[1][1])
+	assert.Equal(t, "'@SUM(1,1)", records[2][0])
+	assert.Equal(t, "'-2+3+cmd|' /C calc'!A0", records[2][1])
+	assert.Equal(t, "-12.5", records[3][0], "纯数字负数保持原样")
+	assert.Equal(t, "normal", records[3][1])
+}
+
+// Excel 由 excelize 以共享字符串写入，字符串不会被当作公式执行；因此不加前缀，
+// 避免可见内容被污染。断言单元格类型为文本且值保持原样。
+func TestExcel_FormulaLikeValueStoredAsText(t *testing.T) {
+	req := sampleReq(1)
+	req.Rows = [][]string{{"=cmd|' /C calc'!A0", "@SUM(1,1)"}}
+	raw, err := buildExcel(req)
+	require.NoError(t, err)
+
+	f, err := excelize.OpenReader(bytes.NewReader(raw))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f.Close() })
+
+	val, err := f.GetCellValue("Sheet1", "A3")
+	require.NoError(t, err)
+	assert.Equal(t, "=cmd|' /C calc'!A0", val)
+
+	typ, err := f.GetCellType("Sheet1", "A3")
+	require.NoError(t, err)
+	assert.Equal(t, excelize.CellTypeSharedString, typ)
+}
+
 func TestExcel_ZipMagic(t *testing.T) {
 	raw, err := buildExcel(sampleReq(2))
 	require.NoError(t, err)
