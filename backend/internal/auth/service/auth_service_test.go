@@ -309,6 +309,36 @@ func TestLogin_Success(t *testing.T) {
 	assert.Equal(t, []string{"user"}, result.User.Roles)
 }
 
+func TestLogin_StoreSessionFailureStillSucceeds(t *testing.T) {
+	svc, userRepo, authRepo, permCache := setupTestService()
+	ctx := context.Background()
+	userID := uuid.New()
+	user := &model.User{
+		ID:           userID,
+		Username:     "testuser",
+		PasswordHash: hashPasswordForTest("password123"),
+		Status:       0,
+	}
+	authRepo.On("IsLockedOut", ctx, "testuser").Return(false, nil)
+	userRepo.On("GetByUsername", ctx, "testuser").Return(user, nil)
+	authRepo.On("ResetLoginAttempts", ctx, "testuser").Return(nil)
+	permCache.On("GetUserPermissionsAndSuperAdmin", ctx, userID).Return([]string{"user:read"}, false, nil)
+	permCache.On("GetUserRoleCodes", ctx, userID).Return([]string{"user"}, nil)
+	authRepo.On("StoreRefreshToken", ctx, mock.Anything, userID.String(), mock.Anything, mock.Anything).Return(nil)
+	authRepo.On("StoreSession", ctx, userID.String(), mock.Anything, "127.0.0.1", mock.Anything, mock.Anything).
+		Return(errors.New("redis down"))
+	userRepo.On("UpdateLastLogin", ctx, userID, "127.0.0.1").Return(nil)
+
+	result, err := svc.Login(ctx, &dto.LoginRequest{
+		Username: "testuser",
+		Password: "password123",
+	}, "127.0.0.1", "test-agent")
+
+	assert.NoError(t, err, "会话索引失败不应阻断登录")
+	assert.NotNil(t, result)
+	assert.NotEmpty(t, result.AccessToken)
+}
+
 func TestLogin_EmailUnverified(t *testing.T) {
 	svc, userRepo, authRepo, _ := setupTestService()
 	svc.activator = activation.New(nil, nil, "")
@@ -494,6 +524,35 @@ func TestRefreshToken_Success(t *testing.T) {
 	authRepo.AssertCalled(t, "DeleteRefreshToken", ctx, "valid-refresh-token")
 	// Verify new token is different
 	assert.NotEqual(t, "valid-refresh-token", result.RefreshToken)
+}
+
+func TestRefreshToken_BlacklistFailureStillSucceeds(t *testing.T) {
+	svc, userRepo, authRepo, permCache := setupTestService()
+	ctx := context.Background()
+	userID := uuid.New()
+	user := &model.User{
+		ID:           userID,
+		Username:     "testuser",
+		PasswordHash: hashPasswordForTest("password123"),
+		Status:       0,
+	}
+	authRepo.On("GetRefreshTokenMeta", ctx, "valid-refresh-token").Return(userID.String(), "old-jti", nil)
+	authRepo.On("DeleteRefreshToken", ctx, "valid-refresh-token").Return(nil)
+	authRepo.On("BlacklistToken", ctx, "old-jti", mock.Anything).Return(errors.New("redis down"))
+	authRepo.On("DeleteSession", ctx, "old-jti").Return(errors.New("redis down"))
+	userRepo.On("GetByID", ctx, userID).Return(user, nil)
+	permCache.On("GetUserPermissionsAndSuperAdmin", ctx, userID).Return([]string{"user:read"}, false, nil)
+	permCache.On("GetUserRoleCodes", ctx, userID).Return([]string{"user"}, nil)
+	authRepo.On("StoreRefreshToken", ctx, mock.Anything, userID.String(), mock.Anything, mock.Anything).Return(nil)
+	authRepo.On("StoreSession", ctx, userID.String(), mock.Anything, "127.0.0.1", "test-agent", mock.Anything).Return(nil)
+
+	result, err := svc.RefreshToken(ctx, &dto.RefreshTokenRequest{
+		RefreshToken: "valid-refresh-token",
+	}, "127.0.0.1", "test-agent")
+
+	assert.NoError(t, err, "旧 token 拉黑失败不应阻断刷新")
+	assert.NotNil(t, result)
+	assert.NotEmpty(t, result.AccessToken)
 }
 
 func TestRefreshToken_InvalidToken(t *testing.T) {

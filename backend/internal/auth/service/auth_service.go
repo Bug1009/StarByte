@@ -126,7 +126,10 @@ func (s *authService) issueSession(ctx context.Context, user *model.User, ip, us
 	}
 
 	if accessJTI != "" {
-		_ = s.authRepo.StoreSession(ctx, user.ID.String(), accessJTI, ip, userAgent, accessTTL(s.jwtConfig))
+		if err := s.authRepo.StoreSession(ctx, user.ID.String(), accessJTI, ip, userAgent, accessTTL(s.jwtConfig)); err != nil {
+			// 会话索引失败不影响登录，但必须留痕，否则无法解释“在线设备”缺失。
+			logger.Warn("login: failed to store session index", zap.String("user_id", user.ID.String()), zap.Error(err))
+		}
 	}
 
 	_ = s.userRepo.UpdateLastLogin(ctx, user.ID, ip)
@@ -153,8 +156,12 @@ func (s *authService) RefreshToken(ctx context.Context, req *dto.RefreshTokenReq
 		return nil, fmt.Errorf("delete refresh token: %w", err)
 	}
 	if oldJTI != "" {
-		_ = s.authRepo.BlacklistToken(ctx, oldJTI, accessTTL(s.jwtConfig))
-		_ = s.authRepo.DeleteSession(ctx, oldJTI)
+		if err := s.authRepo.BlacklistToken(ctx, oldJTI, accessTTL(s.jwtConfig)); err != nil {
+			logger.Warn("refresh: failed to blacklist rotated token", zap.String("jti", oldJTI), zap.Error(err))
+		}
+		if err := s.authRepo.DeleteSession(ctx, oldJTI); err != nil {
+			logger.Warn("refresh: failed to delete rotated session", zap.String("jti", oldJTI), zap.Error(err))
+		}
 	}
 
 	// 3. Query user
