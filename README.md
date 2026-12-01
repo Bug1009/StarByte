@@ -130,7 +130,9 @@ docker compose -f deploy/docker-compose.yml ps
 docker compose -f deploy/docker-compose.dev.yml up -d
 ```
 
-默认库名 `starbyte_dev`，账号密码 `starbyte` / `starbyte`（见 `backend/configs/config.dev.yaml`）。
+默认库名 `starbyte_dev`，账号密码 `starbyte` / `starbyte`（见 `backend/configs/config.dev.yaml`，仅 `APP_ENV=dev` 时生效）。
+
+> 敏感配置（`JWT_SECRET`、`DB_PASSWORD`、`MINIO_ACCESS_KEY`、`MINIO_SECRET_KEY` 等）必须通过环境变量注入；`backend/configs/config.yaml` 不含任何可直接使用的密钥，未设置 `APP_ENV` 时按生产严格校验，缺失或弱密钥会启动失败。
 
 #### 后端开发
 
