@@ -71,7 +71,7 @@
     "genderRequired": "请选择性别",
     "genderMale": "男",
     "genderFemale": "女",
-    "passwordStrength": "密码至少 8 位，需包含字母和数字",
+    "passwordStrength": "密码至少 10 位，需包含大写字母、小写字母、数字和特殊字符",
     "kicker": "计算机协会 / Computer Association",
     "headline": "从一个想法，到一群人的作品。",
     "headlineLine1": "从一个想法，",

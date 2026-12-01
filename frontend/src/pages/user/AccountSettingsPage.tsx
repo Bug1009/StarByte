@@ -84,7 +84,11 @@ const AccountSettingsPage: React.FC = () => {
           <Form.Item
             name="new_password"
             label={t('settings.newPassword')}
-            rules={[{ required: true }, { min: 8 }, { pattern: /^(?=.*[A-Za-z])(?=.*\d).+$/ }]}
+            rules={[
+              { required: true },
+              { min: 10 },
+              { pattern: /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).+$/ },
+            ]}
           >
             <Input.Password autoComplete="new-password" />
           </Form.Item>

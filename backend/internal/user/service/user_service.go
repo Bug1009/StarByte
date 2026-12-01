@@ -147,6 +147,12 @@ func (s *userService) ChangePassword(ctx context.Context, userID string, req *dt
 		return response.NewError(2009, "原密码错误")
 	}
 
+	// 校验新密码强度（与认证模块保持同一策略）
+	if !utils.ValidatePasswordStrength(req.NewPassword) {
+		return response.NewError(response.CodePasswordTooWeak,
+			"密码强度不足：至少 10 位，需包含大写字母、小写字母、数字和特殊字符")
+	}
+
 	// 加密新密码
 	newHash, err := utils.HashPassword(req.NewPassword)
 	if err != nil {

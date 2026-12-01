@@ -37,6 +37,9 @@ type AuthRepo interface {
 	ListSessions(ctx context.Context) ([]model.Session, error)
 	ListSessionsByUser(ctx context.Context, userID string) ([]model.Session, error)
 
+	AppendPasswordHistory(ctx context.Context, userID, passwordHash string, keep int, ttl time.Duration) error
+	PasswordHistory(ctx context.Context, userID string, limit int) ([]string, error)
+
 	GenerateRefreshToken() string
 }
 
@@ -57,6 +60,7 @@ const (
 	keySession       = "auth:session:%s"
 	keyUserSessions  = "auth:user_sessions:%s"
 	keyUserRefresh   = "auth:user_refresh:%s"
+	keyPasswordHist  = "auth:pwdhist:%s"
 
 	maxLoginAttempts = 5
 	lockoutDuration  = 15 * time.Minute
@@ -238,6 +242,29 @@ func (r *authRepo) DeleteSession(ctx context.Context, tokenID string) error {
 // GenerateRefreshToken generates a cryptographically random refresh token string.
 func (r *authRepo) GenerateRefreshToken() string {
 	return uuid.NewString() + "-" + uuid.NewString()
+}
+
+// AppendPasswordHistory pushes a previously used password hash and keeps only
+// the most recent `keep` entries.
+func (r *authRepo) AppendPasswordHistory(ctx context.Context, userID, passwordHash string, keep int, ttl time.Duration) error {
+	if keep <= 0 {
+		keep = 5
+	}
+	key := fmt.Sprintf(keyPasswordHist, userID)
+	pipe := r.rdb.TxPipeline()
+	pipe.LPush(ctx, key, passwordHash)
+	pipe.LTrim(ctx, key, 0, int64(keep-1))
+	pipe.Expire(ctx, key, ttl)
+	_, err := pipe.Exec(ctx)
+	return err
+}
+
+// PasswordHistory returns up to `limit` recently used password hashes, newest first.
+func (r *authRepo) PasswordHistory(ctx context.Context, userID string, limit int) ([]string, error) {
+	if limit <= 0 {
+		limit = 5
+	}
+	return r.rdb.LRange(ctx, fmt.Sprintf(keyPasswordHist, userID), 0, int64(limit-1)).Result()
 }
 
 // MaxLoginAttempts returns the maximum allowed failed login attempts before lockout.

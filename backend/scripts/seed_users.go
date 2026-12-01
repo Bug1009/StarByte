@@ -13,7 +13,7 @@ import (
 // genRandomPassword 生成 length 位、由大小写字母+数字组成的高熵口令。
 // 仅使用字母与数字（无 shell 元字符），避免部署脚本回显或复制时被截断/注入。
 func genRandomPassword(length int) (string, error) {
-	const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*-_=+"
 	b := make([]byte, length)
 	for i := range b {
 		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(charset))))

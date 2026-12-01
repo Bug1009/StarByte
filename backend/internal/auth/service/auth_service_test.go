@@ -193,6 +193,19 @@ func (m *mockAuthRepo) ListSessionsByUser(ctx context.Context, userID string) ([
 	return args.Get(0).([]authmodel.Session), args.Error(1)
 }
 
+func (m *mockAuthRepo) AppendPasswordHistory(ctx context.Context, userID, passwordHash string, keep int, ttl time.Duration) error {
+	args := m.Called(ctx, userID, passwordHash, keep, ttl)
+	return args.Error(0)
+}
+
+func (m *mockAuthRepo) PasswordHistory(ctx context.Context, userID string, limit int) ([]string, error) {
+	args := m.Called(ctx, userID, limit)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).([]string), args.Error(1)
+}
+
 func (m *mockAuthRepo) GenerateRefreshToken() string {
 	return "test-refresh-token-uuid"
 }
@@ -558,19 +571,22 @@ func TestChangePassword_Success(t *testing.T) {
 
 	userRepo.On("GetByID", ctx, userID).Return(user, nil)
 	userRepo.On("Update", ctx, mock.Anything, mock.Anything).Return(nil)
+	authRepo.On("PasswordHistory", ctx, userID.String(), 5).Return([]string{}, nil)
+	authRepo.On("AppendPasswordHistory", ctx, userID.String(), mock.Anything, 5, mock.Anything).Return(nil)
 	// 改密成功后应吊销全部在线会话与 refresh token（此处用户无在线会话）。
 	authRepo.On("ListSessionsByUser", ctx, userID.String()).Return([]authmodel.Session{}, nil)
 	authRepo.On("DeleteRefreshTokensByUser", ctx, userID.String()).Return(nil)
 
 	err := svc.ChangePassword(ctx, userID.String(), &dto.ChangePasswordRequest{
 		OldPassword: "oldpass123",
-		NewPassword: "newpass456",
+		NewPassword: "NewPass456!",
 	})
 
 	assert.NoError(t, err)
 	// 验证确实触发了会话吊销
 	authRepo.AssertCalled(t, "ListSessionsByUser", ctx, userID.String())
 	authRepo.AssertCalled(t, "DeleteRefreshTokensByUser", ctx, userID.String())
+	authRepo.AssertCalled(t, "AppendPasswordHistory", ctx, userID.String(), mock.Anything, 5, mock.Anything)
 }
 
 func TestChangePassword_RevokesActiveSessions(t *testing.T) {
@@ -587,6 +603,8 @@ func TestChangePassword_RevokesActiveSessions(t *testing.T) {
 
 	userRepo.On("GetByID", ctx, userID).Return(user, nil)
 	userRepo.On("Update", ctx, mock.Anything, mock.Anything).Return(nil)
+	authRepo.On("PasswordHistory", ctx, userID.String(), 5).Return([]string{}, nil)
+	authRepo.On("AppendPasswordHistory", ctx, userID.String(), mock.Anything, 5, mock.Anything).Return(nil)
 	// 模拟该用户有一个在线会话
 	authRepo.On("ListSessionsByUser", ctx, userID.String()).Return([]authmodel.Session{
 		{TokenID: "jti-active-1", ExpiresAt: time.Now().Add(time.Hour)},
@@ -597,7 +615,7 @@ func TestChangePassword_RevokesActiveSessions(t *testing.T) {
 
 	err := svc.ChangePassword(ctx, userID.String(), &dto.ChangePasswordRequest{
 		OldPassword: "oldpass123",
-		NewPassword: "newpass456",
+		NewPassword: "NewPass456!",
 	})
 
 	assert.NoError(t, err)
@@ -613,13 +631,40 @@ func TestChangePassword_WeakPassword(t *testing.T) {
 
 	err := svc.ChangePassword(ctx, userID.String(), &dto.ChangePasswordRequest{
 		OldPassword: "oldpass123",
-		NewPassword: "short",
+		NewPassword: "Abc12345",
 	})
 
 	assert.Error(t, err)
 	var appErr *response.AppError
 	assert.True(t, errors.As(err, &appErr))
 	assert.Equal(t, response.CodePasswordTooWeak, appErr.Code)
+}
+
+func TestChangePassword_RejectsReusedPassword(t *testing.T) {
+	svc, userRepo, authRepo, _ := setupTestService()
+	ctx := context.Background()
+	userID := uuid.New()
+
+	user := &model.User{
+		ID:           userID,
+		Username:     "testuser",
+		PasswordHash: hashPasswordForTest("OldPass123!"),
+		Status:       0,
+	}
+	userRepo.On("GetByID", ctx, userID).Return(user, nil)
+	authRepo.On("PasswordHistory", ctx, userID.String(), 5).
+		Return([]string{hashPasswordForTest("NewPass456!")}, nil)
+
+	err := svc.ChangePassword(ctx, userID.String(), &dto.ChangePasswordRequest{
+		OldPassword: "OldPass123!",
+		NewPassword: "NewPass456!",
+	})
+
+	assert.Error(t, err)
+	var appErr *response.AppError
+	assert.True(t, errors.As(err, &appErr))
+	assert.Equal(t, response.CodePasswordTooWeak, appErr.Code)
+	userRepo.AssertNumberOfCalls(t, "Update", 0)
 }
 
 func TestChangePassword_WrongOldPassword(t *testing.T) {
@@ -638,7 +683,7 @@ func TestChangePassword_WrongOldPassword(t *testing.T) {
 
 	err := svc.ChangePassword(ctx, userID.String(), &dto.ChangePasswordRequest{
 		OldPassword: "wrongoldpass",
-		NewPassword: "newpass456",
+		NewPassword: "NewPass456!",
 	})
 
 	assert.Error(t, err)
@@ -725,7 +770,7 @@ func TestChangePassword_UserNotFound(t *testing.T) {
 
 	err := svc.ChangePassword(ctx, userID.String(), &dto.ChangePasswordRequest{
 		OldPassword: "oldpass123",
-		NewPassword: "newpass456",
+		NewPassword: "NewPass456!",
 	})
 
 	assert.Error(t, err)
@@ -740,7 +785,7 @@ func TestChangePassword_InvalidUUID(t *testing.T) {
 
 	err := svc.ChangePassword(ctx, "not-a-uuid", &dto.ChangePasswordRequest{
 		OldPassword: "oldpass123",
-		NewPassword: "newpass456",
+		NewPassword: "NewPass456!",
 	})
 
 	assert.Error(t, err)

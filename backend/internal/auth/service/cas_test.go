@@ -296,7 +296,7 @@ func TestRegisterWithCASToken_CreatesUserAndBinds(t *testing.T) {
 	out, err := svc.RegisterWithCASToken(context.Background(), &dto.CASRegisterRequest{
 		Token:    ex.RegistrationToken,
 		Username: "alice_wang",
-		Password: "Passw0rd!",
+		Password: "Passw0rd!2024",
 		RealName: "王五",
 		Email:    "wuwu@example.test",
 		Gender:   1,
