@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -257,6 +258,41 @@ func TestLogAndEvents(t *testing.T) {
 	RegisterAuthEvents(bus, s)
 	bus.Publish(context.Background(), events.UserLoginEvent{Username: "u", IP: "1.1.1.1"})
 	time.Sleep(20 * time.Millisecond)
+}
+
+func TestLogAsync_BoundedQueueDropsWhenFull(t *testing.T) {
+	r := &mockAuditRepo{}
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var created atomic.Int32
+	r.On("Create", mock.Anything, mock.Anything).
+		Run(func(mock.Arguments) {
+			created.Add(1)
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			<-release
+		}).
+		Return(nil)
+
+	svc := &auditService{auditRepo: r, queueSize: 1, workers: 1}
+	ctx := context.Background()
+
+	assert.NoError(t, svc.LogAsync(ctx, &model.AuditEntry{Action: model.ActionLogin}))
+	<-started // worker 正在处理第一条
+	assert.NoError(t, svc.LogAsync(ctx, &model.AuditEntry{Action: model.ActionLogin}))
+	// 队列容量为 1 且 worker 被阻塞，第三条必须被丢弃而不是再起一个 goroutine。
+	assert.NoError(t, svc.LogAsync(ctx, &model.AuditEntry{Action: model.ActionLogin}))
+	assert.EqualValues(t, 1, svc.dropped.Load())
+
+	close(release)
+	assert.Eventually(t, func() bool { return created.Load() == 2 }, 2*time.Second, 10*time.Millisecond)
+}
+
+func TestLogAsync_NilEntry(t *testing.T) {
+	svc := &auditService{auditRepo: &mockAuditRepo{}}
+	assert.NoError(t, svc.LogAsync(context.Background(), nil))
 }
 
 func TestDesensitizeHelpers(t *testing.T) {
