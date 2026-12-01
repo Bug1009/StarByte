@@ -29,18 +29,28 @@ func testJWT() *config.JWTConfig {
 
 func TestCheckMonitorWSOrigin(t *testing.T) {
 	allowed := map[string]bool{"https://starbyte.smbu.edu.cn": true}
-	r := httptest.NewRequest(http.MethodGet, "/ws/monitor", nil)
-	r.Host = "10.0.0.8"
-	r.Header.Set("Origin", "http://10.0.0.8")
-	assert.True(t, checkMonitorWSOrigin(r, allowed))
 
-	r = httptest.NewRequest(http.MethodGet, "/ws/monitor", nil)
-	r.Host = "10.0.0.8"
-	r.Header.Set("Origin", "https://evil.example")
-	assert.False(t, checkMonitorWSOrigin(r, allowed))
+	sameHost := httptest.NewRequest(http.MethodGet, "/ws/monitor", nil)
+	sameHost.Host = "10.0.0.8"
+	sameHost.Header.Set("Origin", "http://10.0.0.8")
+	assert.True(t, checkMonitorWSOrigin(sameHost, allowed))
 
-	r = httptest.NewRequest(http.MethodGet, "/ws/monitor", nil)
-	assert.True(t, checkMonitorWSOrigin(r, map[string]bool{}))
+	allowlisted := httptest.NewRequest(http.MethodGet, "/ws/monitor", nil)
+	allowlisted.Host = "backend.internal"
+	allowlisted.Header.Set("Origin", "https://starbyte.smbu.edu.cn")
+	assert.True(t, checkMonitorWSOrigin(allowlisted, allowed))
+
+	crossSite := httptest.NewRequest(http.MethodGet, "/ws/monitor", nil)
+	crossSite.Host = "10.0.0.8"
+	crossSite.Header.Set("Origin", "https://evil.example")
+	assert.False(t, checkMonitorWSOrigin(crossSite, allowed))
+	// 空白名单不再放行任意来源：跨站拒绝，同主机与无 Origin 的本地客户端保留。
+	assert.False(t, checkMonitorWSOrigin(crossSite, map[string]bool{}))
+
+	noOrigin := httptest.NewRequest(http.MethodGet, "/ws/monitor", nil)
+	noOrigin.Host = "10.0.0.8"
+	assert.False(t, checkMonitorWSOrigin(noOrigin, allowed))
+	assert.True(t, checkMonitorWSOrigin(noOrigin, map[string]bool{}))
 }
 
 func TestMonitorWSAuthFailures(t *testing.T) {
@@ -72,6 +82,26 @@ func TestMonitorWSAuthFailures(t *testing.T) {
 	var env response.Response
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &env))
 	assert.Equal(t, response.CodeMonitorWSForbidden, env.Code)
+}
+
+func TestMonitorWSRejectsCrossOrigin(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	token, _, err := auth.GenerateAccessToken(uuid.NewString(), "u", nil, nil, testJWT())
+	require.NoError(t, err)
+
+	h := NewWSHandler(&stubSvc{}, testJWT(), stubCache{perms: []string{"monitor:read"}}, []string{"https://starbyte.smbu.edu.cn"})
+	engine := gin.New()
+	RegisterWSRoute(engine, h)
+	srv := httptest.NewServer(engine)
+	t.Cleanup(srv.Close)
+
+	u := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws/monitor"
+	dialer := websocket.Dialer{Subprotocols: []string{wsTokenSubprotocol, token}}
+	_, resp, err := dialer.Dial(u, http.Header{"Origin": []string{"https://evil.example"}})
+	require.Error(t, err)
+	require.NotNil(t, resp)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
 }
 
 func TestMonitorWSRejectsQueryToken(t *testing.T) {

@@ -54,7 +54,8 @@ type WSHandler struct {
 	interval time.Duration
 }
 
-// NewWSHandler builds /ws/monitor. Empty allowedOrigins permits any Origin (dev).
+// NewWSHandler builds /ws/monitor. An empty allowedOrigins only tolerates
+// origin-less local tooling plus same-host origins.
 func NewWSHandler(svc service.Service, jwt *config.JWTConfig, cache rbacService.PermissionCacheService, allowedOrigins []string) *WSHandler {
 	originSet := make(map[string]bool, len(allowedOrigins))
 	for _, origin := range allowedOrigins {
@@ -89,13 +90,13 @@ func RegisterWSRoute(r gin.IRouter, h *WSHandler) {
 	r.GET("/ws/monitor", h.HandleConnection)
 }
 
+// checkMonitorWSOrigin accepts an allowlisted Origin or one matching the request
+// Host (intranet IP deployment). Browsers always send Origin, so an absent one
+// means a non-browser client: tolerated only when no allowlist is configured.
 func checkMonitorWSOrigin(r *http.Request, allowed map[string]bool) bool {
-	if len(allowed) == 0 {
-		return true
-	}
 	origin := r.Header.Get("Origin")
 	if origin == "" {
-		return true
+		return len(allowed) == 0
 	}
 	if allowed[origin] {
 		return true

@@ -3,15 +3,39 @@ package handler
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	notifService "github.com/Yogdunana/StarByte/backend/internal/notification/service"
 	"github.com/Yogdunana/StarByte/backend/pkg/config"
 	"github.com/Yogdunana/StarByte/backend/pkg/middleware/auth"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestNotificationWSRejectsCrossOrigin(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cfg := &config.JWTConfig{Secret: "notification-ws-test-secret", Issuer: "starbyte", AccessTokenExp: 3600}
+	token, _, err := auth.GenerateAccessToken(uuid.NewString(), "u", nil, nil, cfg)
+	require.NoError(t, err)
+
+	h := NewWSHandler(notifService.NewHub(), cfg, []string{"https://starbyte.smbu.edu.cn"})
+	r := gin.New()
+	RegisterWSRoute(r, h)
+	srv := httptest.NewServer(r)
+	t.Cleanup(srv.Close)
+
+	u := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws/notifications"
+	dialer := websocket.Dialer{Subprotocols: []string{wsTokenSubprotocol, token}}
+	_, resp, err := dialer.Dial(u, http.Header{"Origin": []string{"https://evil.example"}})
+	require.Error(t, err)
+	require.NotNil(t, resp)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+}
 
 func TestExtractWSTokenSubprotocol(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -86,17 +110,31 @@ func TestCheckWSOrigin(t *testing.T) {
 			want:    true,
 		},
 		{
-			name:    "empty origin allowed",
+			name:    "empty origin rejected when allowlist configured",
 			allowed: prodAllowed,
+			origin:  "",
+			host:    "10.100.13.17",
+			want:    false,
+		},
+		{
+			name:    "empty allowlist still permits origin-less local client",
+			allowed: map[string]bool{},
 			origin:  "",
 			host:    "10.100.13.17",
 			want:    true,
 		},
 		{
-			name:    "dev empty allowlist permits any origin",
+			name:    "empty allowlist rejects cross-site origin",
 			allowed: map[string]bool{},
 			origin:  "https://evil.example",
 			host:    "10.100.13.17",
+			want:    false,
+		},
+		{
+			name:    "empty allowlist keeps same-host origin",
+			allowed: map[string]bool{},
+			origin:  "http://10.100.13.17:5173",
+			host:    "10.100.13.17:8080",
 			want:    true,
 		},
 		{
