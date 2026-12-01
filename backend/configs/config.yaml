@@ -1,12 +1,10 @@
 # ─────────────────────────────────────────────────────────────
-# StarByte 基础配置（本地开发基线）
+# StarByte 基础配置（不含任何可直接使用的密钥）
 #
-# 本文件里的 password / secret 全是**开发默认值**，只在 APP_ENV=dev 下生效：
-#   - APP_ENV=prod 会叠加 config.prod.yaml，其中所有敏感项被清空，改为
-#     必须由环境变量注入（deploy/.env，由 `starbyte init` 随机生成）。
-#   - 万一有人把这里的弱值带进生产，pkg/config 的 validateProdJWTSecret 会在
-#     启动时报错退出（长度 <32 / 命中占位词表 / 低熵 三种都会拒绝）。
-# 所以：改这里不会有任何安全问题，别把生产的真实口令写进来。
+# 所有敏感项在此留空，必须由环境变量注入：
+#   JWT_SECRET / DB_PASSWORD / MINIO_ACCESS_KEY / MINIO_SECRET_KEY
+# 本地开发请显式设置 APP_ENV=dev，叠加 configs/config.dev.yaml 中的开发默认值；
+# APP_ENV 未设置时按生产严格校验，弱密钥或空密钥会在启动时报错退出。
 # ─────────────────────────────────────────────────────────────
 
 server:
@@ -19,7 +17,7 @@ database:
   host: localhost
   port: 5432
   user: starbyte
-  password: starbyte
+  password: ""
   dbname: starbyte
   sslmode: disable
   max_open: 100
@@ -32,7 +30,7 @@ redis:
   db: 0
 
 jwt:
-  secret: "starbyte-secret-key-change-in-production"
+  secret: ""
   access_token_exp: 7200
   refresh_token_exp: 604800
   issuer: starbyte
@@ -47,8 +45,8 @@ logger:
 
 minio:
   endpoint: localhost:9000
-  access_key: minioadmin
-  secret_key: minioadmin
+  access_key: ""
+  secret_key: ""
   bucket: starbyte
   use_ssl: false
 

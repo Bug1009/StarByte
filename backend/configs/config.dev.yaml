@@ -26,6 +26,13 @@ jwt:
   access_token_exp: 7200
   refresh_token_exp: 604800
 
+minio:
+  endpoint: localhost:9000
+  access_key: minioadmin
+  secret_key: minioadmin
+  bucket: starbyte
+  use_ssl: false
+
 logger:
   level: debug
   format: console
