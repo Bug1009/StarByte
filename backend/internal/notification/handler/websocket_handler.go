@@ -63,8 +63,8 @@ func (h *WSHandler) WithRedis(rdb *redis.Client) *WSHandler {
 }
 
 // NewWSHandler 创建 WebSocket 处理器
-// allowedOrigins 为空时允许所有来源（开发模式）；非空时允许空 Origin、
-// CORS 白名单中的来源，以及与请求 Host 同主机的 Origin（忽略端口差异）。
+// allowedOrigins 为空时只允许无 Origin 的本地工具客户端，以及与请求 Host
+// 同主机的来源；非空时命中白名单或与请求 Host 同主机（忽略端口差异）才放行。
 func NewWSHandler(hub service.HubManager, jwtConfig *config.JWTConfig, allowedOrigins []string) *WSHandler {
 	originSet := make(map[string]bool)
 	for _, origin := range allowedOrigins {
@@ -85,14 +85,13 @@ func NewWSHandler(hub service.HubManager, jwtConfig *config.JWTConfig, allowedOr
 }
 
 // checkWSOrigin 校验 WebSocket 升级请求的 Origin。
-// 允许：空 Origin、开发模式（白名单为空）、CORS 白名单命中、与请求 Host 同主机。
+// 允许：CORS 白名单命中、与请求 Host 同主机（内网 IP/端口部署）。
+// 浏览器必带 Origin，空 Origin 只可能来自非浏览器客户端，因此仅在未配置
+// 白名单时容忍，跨站页面无法借该分支绕过校验。
 func checkWSOrigin(r *http.Request, allowed map[string]bool) bool {
-	if len(allowed) == 0 {
-		return true
-	}
 	origin := r.Header.Get("Origin")
 	if origin == "" {
-		return true
+		return len(allowed) == 0
 	}
 	if allowed[origin] {
 		return true
