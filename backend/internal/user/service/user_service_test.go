@@ -129,7 +129,7 @@ func TestChangePassword_InvalidUUID(t *testing.T) {
 	svc := newTestUserService(&mockUserRepo{})
 	err := svc.ChangePassword(context.Background(), "%%%", &dto.ChangePasswordRequest{
 		OldPassword: "oldpass123",
-		NewPassword: "newpass456",
+		NewPassword: "NewPass456!",
 	})
 	requireAppError(t, err, response.CodeBadRequest)
 }
@@ -263,7 +263,7 @@ func TestChangePassword_RevokesSessionsOnSuccess(t *testing.T) {
 
 	err = svc.ChangePassword(context.Background(), userID.String(), &dto.ChangePasswordRequest{
 		OldPassword: "oldpass123",
-		NewPassword: "newpass456",
+		NewPassword: "NewPass456!",
 	})
 	assert.NoError(t, err)
 	revoker.AssertCalled(t, "RevokeAllUserSessions", mock.Anything, userID.String())
@@ -283,7 +283,7 @@ func TestChangePassword_DoesNotRevokeOnWrongOldPassword(t *testing.T) {
 
 	err = svc.ChangePassword(context.Background(), userID.String(), &dto.ChangePasswordRequest{
 		OldPassword: "wrongpass",
-		NewPassword: "newpass456",
+		NewPassword: "NewPass456!",
 	})
 	assert.Error(t, err)
 	revoker.AssertNotCalled(t, "RevokeAllUserSessions", mock.Anything, mock.Anything)

@@ -273,12 +273,17 @@ func (s *authService) GetCurrentUser(ctx context.Context, userID string) (*dto.U
 	return s.buildUserInfo(ctx, user, roles, permissions), nil
 }
 
+const (
+	passwordHistoryLimit = 5
+	passwordHistoryTTL   = 365 * 24 * time.Hour
+)
+
 // ChangePassword validates the old password, checks new password strength, and updates.
 func (s *authService) ChangePassword(ctx context.Context, userID string, req *dto.ChangePasswordRequest) error {
 	// 1. Validate new password strength
 	if !utils.ValidatePasswordStrength(req.NewPassword) {
 		return response.NewError(response.CodePasswordTooWeak,
-			"密码强度不足：至少 8 位，需包含字母和数字")
+			"密码强度不足：至少 10 位，需包含大写字母、小写字母、数字和特殊字符")
 	}
 
 	// 2. Query user
@@ -299,15 +304,31 @@ func (s *authService) ChangePassword(ctx context.Context, userID string, req *dt
 		return response.NewError(response.CodeOldPasswordWrong, "原密码错误")
 	}
 
-	// 4. Hash new password
+	// 4. Reject passwords that were used recently. The history is best-effort:
+	// a Redis failure must not block a legitimate password change, but it is
+	// logged so the degradation is visible.
+	if reused, err := s.isPasswordReused(ctx, userID, req.NewPassword); err != nil {
+		logger.Warn("change password: password history unavailable, reuse check skipped",
+			zap.String("user_id", userID), zap.Error(err))
+	} else if reused {
+		return response.NewError(response.CodePasswordTooWeak, "新密码不能与最近使用过的密码相同")
+	}
+
+	// 5. Hash new password
 	newHash, err := utils.HashPassword(req.NewPassword)
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
 	}
 
+	oldHash := user.PasswordHash
 	user.PasswordHash = newHash
 	if err := s.userRepo.Update(ctx, nil, user); err != nil {
 		return err
+	}
+
+	if err := s.authRepo.AppendPasswordHistory(ctx, userID, oldHash, passwordHistoryLimit, passwordHistoryTTL); err != nil {
+		logger.Warn("change password: failed to record password history",
+			zap.String("user_id", userID), zap.Error(err))
 	}
 
 	// 改密成功后立即吊销该用户全部在线会话与 refresh token，防止账号被盗后
@@ -324,6 +345,21 @@ func (s *authService) ChangePassword(ctx context.Context, userID string, req *dt
 }
 
 // ========== Helper methods ==========
+
+// isPasswordReused reports whether newPassword matches one of the user's most
+// recently used password hashes.
+func (s *authService) isPasswordReused(ctx context.Context, userID, newPassword string) (bool, error) {
+	hashes, err := s.authRepo.PasswordHistory(ctx, userID, passwordHistoryLimit)
+	if err != nil {
+		return false, err
+	}
+	for _, hash := range hashes {
+		if hash != "" && utils.CheckPassword(newPassword, hash) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
 
 // recordFailedAttempt increments the failed login counter and locks out if threshold reached.
 func (s *authService) recordFailedAttempt(ctx context.Context, username string) {

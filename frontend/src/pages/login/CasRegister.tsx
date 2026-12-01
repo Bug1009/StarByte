@@ -179,7 +179,13 @@ const CasRegister: React.FC = () => {
                 {
                   validator(_, value) {
                     if (!value) return Promise.resolve();
-                    if (value.length >= 8 && /[A-Za-z]/.test(value) && /\d/.test(value)) {
+                    const strong =
+                      value.length >= 10 &&
+                      /[a-z]/.test(value) &&
+                      /[A-Z]/.test(value) &&
+                      /\d/.test(value) &&
+                      /[^A-Za-z0-9]/.test(value);
+                    if (strong) {
                       return Promise.resolve();
                     }
                     return Promise.reject(new Error(t('login.passwordStrength')));

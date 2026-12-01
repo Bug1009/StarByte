@@ -71,7 +71,7 @@
     "genderRequired": "Please select a gender",
     "genderMale": "Male",
     "genderFemale": "Female",
-    "passwordStrength": "Use at least 8 characters with letters and numbers",
+    "passwordStrength": "Use at least 10 characters with upper case, lower case, numbers and symbols",
     "kicker": "Computer Association",
     "headline": "From one idea to work we make together.",
     "headlineLine1": "From one idea",

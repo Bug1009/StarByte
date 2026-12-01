@@ -8,10 +8,10 @@ import (
 
 func TestValidatePasswordStrength_Valid(t *testing.T) {
 	valid := []string{
-		"password123",
-		"abc12345",
-		"Aa1b2c3d",
-		"test1234",
+		"NewPass456!",
+		"Str0ng#Pass",
+		"C0mpl3x!ty9",
+		"Abc12345!x",
 	}
 	for _, pwd := range valid {
 		assert.True(t, ValidatePasswordStrength(pwd), "password should be valid: %s", pwd)
@@ -19,24 +19,32 @@ func TestValidatePasswordStrength_Valid(t *testing.T) {
 }
 
 func TestValidatePasswordStrength_TooShort(t *testing.T) {
-	short := []string{"", "a", "ab1", "1234567"}
+	short := []string{"", "a", "ab1", "1234567", "Abc12345", "Abc1234!"}
 	for _, pwd := range short {
 		assert.False(t, ValidatePasswordStrength(pwd), "password should be rejected (too short): %s", pwd)
 	}
 }
 
-func TestValidatePasswordStrength_NoDigits(t *testing.T) {
-	assert.False(t, ValidatePasswordStrength("abcdefgh"))
-	assert.False(t, ValidatePasswordStrength("onlyletters"))
+func TestValidatePasswordStrength_MissingCharacterClass(t *testing.T) {
+	cases := map[string]string{
+		"alllowercase1!": "缺少大写字母",
+		"ALLUPPER123!":   "缺少小写字母",
+		"NoDigits!abc":   "缺少数字",
+		"NoSpecial123A":  "缺少特殊字符",
+	}
+	for pwd, reason := range cases {
+		assert.False(t, ValidatePasswordStrength(pwd), "password should be rejected (%s): %s", reason, pwd)
+	}
 }
 
-func TestValidatePasswordStrength_NoLetters(t *testing.T) {
-	assert.False(t, ValidatePasswordStrength("12345678"))
-	assert.False(t, ValidatePasswordStrength("00000000"))
+func TestValidatePasswordStrength_CommonPassword(t *testing.T) {
+	assert.False(t, ValidatePasswordStrength("Password123"))
+	assert.False(t, ValidatePasswordStrength("Welcome123!"))
+	assert.False(t, ValidatePasswordStrength("Admin123456"))
 }
 
 func TestHashPassword_AndCheckPassword(t *testing.T) {
-	password := "testpass123"
+	password := "NewPass456!"
 	hash, err := HashPassword(password)
 	assert.NoError(t, err)
 	assert.NotEmpty(t, hash)
@@ -49,7 +57,7 @@ func TestHashPassword_AndCheckPassword(t *testing.T) {
 }
 
 func TestHashPassword_DifferentHashes(t *testing.T) {
-	password := "samepassword123"
+	password := "SamePassword123!"
 	hash1, _ := HashPassword(password)
 	hash2, _ := HashPassword(password)
 	// bcrypt generates different hashes due to random salt
