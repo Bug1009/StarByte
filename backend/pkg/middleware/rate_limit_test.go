@@ -6,7 +6,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -16,9 +18,9 @@ import (
 //
 // Integration testing note:
 // Middleware that depends on Redis (RateLimit) or GORM (AuditLog) is tested
-// with nil dependencies to verify fail-open behavior. For full integration
-// tests with real Redis/DB instances, set up a docker-compose environment
-// with the following services and run `go test -tags=integration ./...`:
+// with a closed miniredis / nil dependencies to verify the degraded path. For
+// full integration tests with real Redis/DB instances, set up a docker-compose
+// environment with the following services and run `go test -tags=integration ./...`:
 //   - Redis on :6379
 //   - PostgreSQL on :5432
 //
@@ -33,18 +35,66 @@ func setupTestRouter() *gin.Engine {
 	return r
 }
 
-func TestRateLimit_NilRedis_FailsOpen(t *testing.T) {
+func newLimitedRouter(rdb *redis.Client, cfg RateLimitConfig) *gin.Engine {
 	r := setupTestRouter()
-	r.Use(RateLimit(nil, GlobalRateLimit))
+	r.Use(RateLimit(rdb, cfg))
 	r.GET("/test", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
+	return r
+}
 
+func hit(router *gin.Engine) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest("GET", "/test", nil)
-	r.ServeHTTP(w, req)
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/test", nil))
+	return w
+}
 
-	assert.Equal(t, http.StatusOK, w.Code)
+func TestRateLimit_NilRedis_UsesLocalFallback(t *testing.T) {
+	router := newLimitedRouter(nil, RateLimitConfig{
+		Rate: 2, Window: 60,
+		KeyFunc: func(c *gin.Context) string { return "ratelimit:fallback:test" },
+	})
+
+	assert.Equal(t, http.StatusOK, hit(router).Code)
+	assert.Equal(t, http.StatusOK, hit(router).Code)
+
+	w := hit(router)
+	assert.Equal(t, http.StatusTooManyRequests, w.Code)
+	assert.Equal(t, "2", w.Header().Get("X-RateLimit-Limit"))
+	assert.Equal(t, "0", w.Header().Get("X-RateLimit-Remaining"))
+	assert.Equal(t, "60", w.Header().Get("Retry-After"))
+}
+
+func TestRateLimit_RedisDown_UsesLocalFallback(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr(), MaxRetries: 0})
+	t.Cleanup(func() { _ = rdb.Close() })
+	mr.Close() // 模拟 Redis 故障
+
+	router := newLimitedRouter(rdb, RateLimitConfig{
+		Rate: 2, Window: 60,
+		KeyFunc: func(c *gin.Context) string { return "ratelimit:login:127.0.0.1" },
+	})
+
+	assert.Equal(t, http.StatusOK, hit(router).Code)
+	assert.Equal(t, http.StatusOK, hit(router).Code)
+	w := hit(router)
+	assert.Equal(t, http.StatusTooManyRequests, w.Code)
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	assert.EqualValues(t, 1006, body["code"])
+}
+
+func TestRateLimit_LocalFallbackSeparatesKeys(t *testing.T) {
+	local := &localWindow{}
+	ok, remaining := local.allow("a", 1, 60)
+	assert.True(t, ok)
+	assert.EqualValues(t, 0, remaining)
+	ok, _ = local.allow("a", 1, 60)
+	assert.False(t, ok)
+	ok, _ = local.allow("b", 1, 60)
+	assert.True(t, ok)
 }
 
 func TestRateLimitConfig_PredefinedConfigs(t *testing.T) {
@@ -158,18 +208,4 @@ func TestRateLimit_ResponseHeaders(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, float64(1006), resp["code"])
 	assert.Contains(t, resp["message"].(string), "请求过于频繁")
-}
-
-func TestRateLimit_FailingOpenOnRedisError(t *testing.T) {
-	r := setupTestRouter()
-	r.Use(RateLimit(nil, GlobalRateLimit))
-	r.GET("/test", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"status": "ok"})
-	})
-
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest("GET", "/test", nil)
-	r.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
 }

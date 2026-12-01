@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/Yogdunana/StarByte/backend/pkg/logger"
@@ -91,9 +92,10 @@ var fixedWindowScript = redis.NewScript(`
 	return {1, max_req - count}
 `)
 
-// RateLimit returns a gin middleware that enforces rate limiting using
-// Redis. If Redis is unavailable or returns an error, the middleware
-// fails open (allows the request) to avoid blocking the entire service.
+// RateLimit returns a gin middleware that enforces rate limiting using a Redis
+// fixed-window counter. When Redis is missing, unavailable or returns an error,
+// it degrades to an in-process fixed window instead of failing open, so login
+// brute-force protection survives a Redis outage.
 //
 // The middleware sets the following response headers:
 //   - X-RateLimit-Limit:     maximum requests in the window
@@ -102,14 +104,15 @@ var fixedWindowScript = redis.NewScript(`
 // When the rate limit is exceeded, the middleware returns HTTP 429 with
 // error code CodeTooManyReq (1006).
 func RateLimit(rdb *redis.Client, cfg RateLimitConfig) gin.HandlerFunc {
+	local := &localWindow{}
 	return func(c *gin.Context) {
+		key := cfg.KeyFunc(c)
+
 		if rdb == nil {
-			// Fail open: no Redis, no rate limiting.
-			c.Next()
+			// No Redis: keep the same policy per instance instead of disabling it.
+			applyLocalRateLimit(c, local, key, cfg)
 			return
 		}
-
-		key := cfg.KeyFunc(c)
 
 		result, err := fixedWindowScript.Run(context.Background(), rdb,
 			[]string{key},
@@ -117,12 +120,13 @@ func RateLimit(rdb *redis.Client, cfg RateLimitConfig) gin.HandlerFunc {
 		).Result()
 
 		if err != nil {
-			// Redis error — fail open to avoid blocking the service.
-			logger.Warn("rate limit: redis error, failing open",
+			// Redis error: degrade to the in-process window so brute-force
+			// attempts are still bounded while Redis is down.
+			logger.Warn("rate limit: redis error, using local fallback",
 				zap.String("key", key),
 				zap.Error(err),
 			)
-			c.Next()
+			applyLocalRateLimit(c, local, key, cfg)
 			return
 		}
 
@@ -131,32 +135,81 @@ func RateLimit(rdb *redis.Client, cfg RateLimitConfig) gin.HandlerFunc {
 			logger.Warn("rate limit: unexpected redis script result",
 				zap.Any("result", result),
 			)
-			c.Next()
+			applyLocalRateLimit(c, local, key, cfg)
 			return
 		}
 
 		allowed, _ := vals[0].(int64)
 		remaining, _ := vals[1].(int64)
 
-		// Set rate limit headers.
-		c.Header("X-RateLimit-Limit", strconv.Itoa(cfg.Rate))
-		c.Header("X-RateLimit-Remaining", strconv.FormatInt(remaining, 10))
-
+		writeRateLimitHeaders(c, cfg.Rate, remaining)
 		if allowed == 0 {
-			retryAfter := cfg.Window
-			c.Header("Retry-After", strconv.Itoa(retryAfter))
-			c.AbortWithStatusJSON(http.StatusTooManyRequests, response.Response{
-				Code:      response.CodeTooManyReq,
-				Message:   fmt.Sprintf("请求过于频繁，请 %d 秒后重试", retryAfter),
-				Data:      nil,
-				RequestID: c.GetString("request_id"),
-				Timestamp: time.Now().Unix(),
-			})
+			writeTooManyRequests(c, cfg.Window)
 			return
 		}
 
 		c.Next()
 	}
+}
+
+func writeRateLimitHeaders(c *gin.Context, limit int, remaining int64) {
+	c.Header("X-RateLimit-Limit", strconv.Itoa(limit))
+	c.Header("X-RateLimit-Remaining", strconv.FormatInt(remaining, 10))
+}
+
+func writeTooManyRequests(c *gin.Context, window int) {
+	c.Header("Retry-After", strconv.Itoa(window))
+	c.AbortWithStatusJSON(http.StatusTooManyRequests, response.Response{
+		Code:      response.CodeTooManyReq,
+		Message:   fmt.Sprintf("请求过于频繁，请 %d 秒后重试", window),
+		Data:      nil,
+		RequestID: c.GetString("request_id"),
+		Timestamp: time.Now().Unix(),
+	})
+}
+
+// localWindow is a per-process fixed-window counter used when Redis cannot
+// answer. It only bounds traffic hitting this instance, which is enough to keep
+// credential stuffing costly during a Redis outage.
+type localWindow struct {
+	mu     sync.Mutex
+	start  int64
+	counts map[string]int
+}
+
+func (l *localWindow) allow(key string, rate, windowSec int) (bool, int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now().Unix()
+	start := now - now%int64(windowSec)
+	if l.counts == nil || l.start != start {
+		l.start = start
+		l.counts = make(map[string]int)
+	}
+	l.counts[key]++
+	n := l.counts[key]
+	if n > rate {
+		return false, 0
+	}
+	return true, int64(rate - n)
+}
+
+func applyLocalRateLimit(c *gin.Context, l *localWindow, key string, cfg RateLimitConfig) {
+	window := cfg.Window
+	if window <= 0 {
+		window = 60
+	}
+	rate := cfg.Rate
+	if rate <= 0 {
+		rate = 1
+	}
+	allowed, remaining := l.allow(key, rate, window)
+	writeRateLimitHeaders(c, rate, remaining)
+	if !allowed {
+		writeTooManyRequests(c, window)
+		return
+	}
+	c.Next()
 }
 
 // RateLimitWithFallback returns a middleware that applies rate limiting
