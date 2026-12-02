@@ -137,7 +137,10 @@ func (h *Handler) Pin(c *gin.Context) {
 		return
 	}
 	var req dto.PinRequest
-	_ = c.ShouldBindJSON(&req)
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "参数错误: "+err.Error())
+		return
+	}
 	result, err := h.svc.Pin(c.Request.Context(), v, id, req.Pinned, req.SortOrder)
 	if err != nil {
 		response.Error(c, err)
