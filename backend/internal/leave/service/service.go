@@ -52,15 +52,7 @@ func (s *leaveService) clock() time.Time {
 }
 
 func defaultPage(page, pageSize int) (int, int) {
-	if page <= 0 {
-		page = 1
-	}
-	if pageSize <= 0 {
-		pageSize = 10
-	}
-	if pageSize > 100 {
-		pageSize = 100
-	}
+	page, pageSize, _ = repo.NormalizePagination(page, pageSize)
 	return page, pageSize
 }
 

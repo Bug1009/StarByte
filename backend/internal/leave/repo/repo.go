@@ -235,20 +235,39 @@ func (r *leaveRepo) LockApplicant(ctx context.Context, userID uuid.UUID) error {
 	return r.db.WithContext(ctx).Exec(`SELECT pg_advisory_xact_lock(hashtext(?))`, "leave-applicant:"+userID.String()).Error
 }
 
+// 分页口径：pageSize 默认 10、上限 100；page 上限防止 (page-1)*pageSize 溢出为负数。
+const (
+	defaultPageSize = 10
+	maxPageSize     = 100
+	maxPage         = 1_000_000
+)
+
+// NormalizePagination 统一请假列表的分页参数并返回安全 offset。
+func NormalizePagination(page, pageSize int) (int, int, int) {
+	if page <= 0 {
+		page = 1
+	}
+	if page > maxPage {
+		page = maxPage
+	}
+	if pageSize <= 0 {
+		pageSize = defaultPageSize
+	}
+	if pageSize > maxPageSize {
+		pageSize = maxPageSize
+	}
+	return page, pageSize, (page - 1) * pageSize
+}
+
 func paginateNamed(countDB, listDB *gorm.DB, page, pageSize int) ([]model.ApplicationNamed, int64, error) {
 	var total int64
 	if err := countDB.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	if page <= 0 {
-		page = 1
-	}
-	if pageSize <= 0 {
-		pageSize = 10
-	}
+	_, pageSize, offset := NormalizePagination(page, pageSize)
 	var rows []model.ApplicationNamed
 	err := listDB.Order("leave_applications.created_at DESC").
-		Offset((page - 1) * pageSize).
+		Offset(offset).
 		Limit(pageSize).
 		Find(&rows).Error
 	return rows, total, err
