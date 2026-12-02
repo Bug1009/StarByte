@@ -58,8 +58,8 @@ func (m *mockUserRepo) HardDelete(ctx context.Context, id uuid.UUID) error {
 	return args.Error(0)
 }
 
-func (m *mockUserRepo) List(ctx context.Context, page, pageSize int, keyword string, status *int, deptID uuid.UUID) ([]model.User, int64, error) {
-	args := m.Called(ctx, page, pageSize, keyword, status, deptID)
+func (m *mockUserRepo) List(ctx context.Context, page, pageSize int, keyword string, status *int, deptID uuid.UUID, viewer uuid.UUID, scope *rbacmodel.DataScopeCondition) ([]model.User, int64, error) {
+	args := m.Called(ctx, page, pageSize, keyword, status, deptID, viewer, scope)
 	return args.Get(0).([]model.User), args.Get(1).(int64), args.Error(2)
 }
 
@@ -142,11 +142,11 @@ func TestUpdateProfile_InvalidUUID(t *testing.T) {
 
 func TestList_InvalidDepartmentID(t *testing.T) {
 	svc := newTestUserService(&mockUserRepo{})
-	list, total, err := svc.List(context.Background(), &dto.ListUserRequest{
+	list, total, err := svc.List(context.Background(), uuid.New(), &dto.ListUserRequest{
 		Page:         1,
 		PageSize:     10,
 		DepartmentID: "not-a-uuid",
-	})
+	}, nil)
 	assert.Nil(t, list)
 	assert.Equal(t, int64(0), total)
 	requireAppError(t, err, response.CodeBadRequest)

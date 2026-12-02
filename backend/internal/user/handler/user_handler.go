@@ -163,7 +163,13 @@ func (h *UserHandler) ListUser(c *gin.Context) {
 		return
 	}
 
-	list, total, err := h.userService.List(c.Request.Context(), &req)
+	viewer, err := currentViewerID(c)
+	if err != nil {
+		response.Error(c, response.NewUnauthorizedError("用户未认证"))
+		return
+	}
+
+	list, total, err := h.userService.List(c.Request.Context(), viewer, &req, middleware.GetDataScopeFromContext(c))
 	if err != nil {
 		response.Error(c, err)
 		return
