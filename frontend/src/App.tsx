@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useRoutes } from 'react-router-dom';
+import { useDispatch } from 'react-redux';
 import { ConfigProvider, Spin, theme as antdTheme } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import enUS from 'antd/locale/en_US';
@@ -12,20 +13,27 @@ import { ThemeLangProvider, useThemeLang } from './theme/ThemeLangContext';
 import MotionRoot from './motion/MotionRoot';
 import { getToken } from './utils/storage';
 import { refreshAccessToken } from './api/request';
+import { setToken } from './store/slices/authSlice';
+import type { AppDispatch } from './store';
 
 /**
  * 启动引导：access token 只在内存中，刷新页面后需要先用 HttpOnly Cookie
  * 静默换新一次，再渲染路由，避免被守卫误判为未登录。
  */
-const AuthBootstrap: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const AuthBootstrap: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const dispatch = useDispatch<AppDispatch>();
   const [ready, setReady] = useState(() => Boolean(getToken()));
 
   useEffect(() => {
     if (ready) return;
     refreshAccessToken()
+      .then((accessToken) => {
+        // 同步 Redux 登录态，避免刷新后 isAuthenticated 仍为 false 导致通知等逻辑不启动
+        dispatch(setToken({ accessToken }));
+      })
       .catch(() => undefined)
       .finally(() => setReady(true));
-  }, [ready]);
+  }, [dispatch, ready]);
 
   if (!ready) {
     return (
