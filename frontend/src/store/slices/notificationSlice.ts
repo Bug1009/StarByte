@@ -28,10 +28,17 @@ const initialState: NotificationState = {
 };
 
 /** 拉取未读通知数量 */
-export const fetchUnreadCount = createAsyncThunk('notification/fetchUnreadCount', async () => {
-  const res = await getUnreadCount();
-  return res.count;
-});
+export const fetchUnreadCount = createAsyncThunk(
+  'notification/fetchUnreadCount',
+  async (_, { rejectWithValue }) => {
+    try {
+      const res = await getUnreadCount();
+      return res.count;
+    } catch (error: unknown) {
+      return rejectWithValue(error instanceof Error ? error.message : tx('获取未读数量失败'));
+    }
+  },
+);
 
 /** 拉取最近通知（前 10 条，用于铃铛下拉） */
 export const fetchRecentNotifications = createAsyncThunk(
@@ -63,8 +70,14 @@ export const markNotificationAsRead = createAsyncThunk(
 /** 全部标记已读 */
 export const markAllNotificationsAsRead = createAsyncThunk(
   'notification/markAllAsRead',
-  async (category?: string) => {
-    await markAllAsReadApi(category);
+  async (category: string | undefined, { dispatch, rejectWithValue }) => {
+    try {
+      await markAllAsReadApi(category);
+    } catch (error: unknown) {
+      // 失败时回读真实未读数，纠正乐观清零
+      dispatch(fetchUnreadCount());
+      return rejectWithValue(error instanceof Error ? error.message : tx('全部标记已读失败'));
+    }
   },
 );
 
@@ -119,7 +132,13 @@ const notificationSlice = createSlice({
       // 未读计数
       .addCase(fetchUnreadCount.fulfilled, (state, action) => {
         if (state.countRequest !== action.meta.requestId) return;
+        state.countRequest = undefined;
         state.unreadCount = action.payload;
+      })
+      .addCase(fetchUnreadCount.rejected, (state, action) => {
+        if (state.countRequest !== action.meta.requestId) return;
+        state.countRequest = undefined;
+        state.error = (action.payload as string) || tx('获取未读数量失败');
       })
       // 最近通知
       .addCase(fetchRecentNotifications.pending, (state, action) => {
@@ -151,6 +170,9 @@ const notificationSlice = createSlice({
           n.is_read = true;
         });
         state.unreadCount = 0;
+      })
+      .addCase(markAllNotificationsAsRead.rejected, (state, action) => {
+        state.error = (action.payload as string) || tx('全部标记已读失败');
       });
   },
 });
