@@ -264,7 +264,7 @@ func paginateNamed(countDB, listDB *gorm.DB, page, pageSize int) ([]model.Applic
 	if err := countDB.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	page, pageSize, offset := NormalizePagination(page, pageSize)
+	_, pageSize, offset := NormalizePagination(page, pageSize)
 	var rows []model.ApplicationNamed
 	err := listDB.Order("leave_applications.created_at DESC").
 		Offset(offset).
