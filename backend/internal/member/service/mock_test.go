@@ -49,6 +49,12 @@ func (m *mockAppRepo) HasOpenApplication(ctx context.Context, userID uuid.UUID) 
 func (m *mockAppRepo) CreateHistory(ctx context.Context, h *model.ApplicationHistory) error {
 	return m.Called(ctx, h).Error(0)
 }
+func (m *mockAppRepo) CreateWithHistory(ctx context.Context, app *model.MemberApplication, h *model.ApplicationHistory) error {
+	return m.Called(ctx, app, h).Error(0)
+}
+func (m *mockAppRepo) UpdateWithHistory(ctx context.Context, app *model.MemberApplication, h *model.ApplicationHistory) error {
+	return m.Called(ctx, app, h).Error(0)
+}
 func (m *mockAppRepo) ListHistory(ctx context.Context, applicationID uuid.UUID) ([]model.ApplicationHistory, error) {
 	args := m.Called(ctx, applicationID)
 	return args.Get(0).([]model.ApplicationHistory), args.Error(1)

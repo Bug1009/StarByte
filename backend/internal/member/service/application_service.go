@@ -90,11 +90,8 @@ func (s *memberService) Submit(ctx context.Context, userID uuid.UUID, req *dto.S
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
-	if err := s.apps.Create(ctx, app); err != nil {
+	if err := s.apps.CreateWithHistory(ctx, app, s.newAppHistory(app.ID, 0, model.AppPending, &userID, "提交申请", nil)); err != nil {
 		return nil, fmt.Errorf("create application: %w", err)
-	}
-	if err := s.recordAppHistory(ctx, app.ID, 0, model.AppPending, &userID, "提交申请", nil); err != nil {
-		return nil, err
 	}
 	return s.GetApplication(ctx, userID, app.ID, nil)
 }
@@ -132,11 +129,8 @@ func (s *memberService) Resubmit(ctx context.Context, userID, id uuid.UUID, req 
 	app.CurrentStage = stageLabel(next)
 	app.RequiredFields = model.JSONStrings{}
 	app.UpdatedAt = time.Now()
-	if err := s.apps.Update(ctx, app); err != nil {
+	if err := s.apps.UpdateWithHistory(ctx, app, s.newAppHistory(app.ID, from, next, &userID, "补充材料后重新提交", nil)); err != nil {
 		return nil, fmt.Errorf("update application: %w", err)
-	}
-	if err := s.recordAppHistory(ctx, app.ID, from, next, &userID, "补充材料后重新提交", nil); err != nil {
-		return nil, err
 	}
 	return s.GetApplication(ctx, userID, app.ID, nil)
 }
@@ -235,8 +229,8 @@ func (s *memberService) ListDepartments(ctx context.Context) ([]dto.DepartmentOp
 	return out, nil
 }
 
-func (s *memberService) recordAppHistory(ctx context.Context, appID uuid.UUID, from, to int16, operator *uuid.UUID, comment string, extra any) error {
-	h := &model.ApplicationHistory{
+func (s *memberService) newAppHistory(appID uuid.UUID, from, to int16, operator *uuid.UUID, comment string, extra any) *model.ApplicationHistory {
+	return &model.ApplicationHistory{
 		ID:            uuid.New(),
 		ApplicationID: appID,
 		FromStatus:    from,
@@ -246,7 +240,10 @@ func (s *memberService) recordAppHistory(ctx context.Context, appID uuid.UUID, f
 		Extra:         jsonExtra(extra),
 		CreatedAt:     time.Now(),
 	}
-	if err := s.apps.CreateHistory(ctx, h); err != nil {
+}
+
+func (s *memberService) recordAppHistory(ctx context.Context, appID uuid.UUID, from, to int16, operator *uuid.UUID, comment string, extra any) error {
+	if err := s.apps.CreateHistory(ctx, s.newAppHistory(appID, from, to, operator, comment, extra)); err != nil {
 		return fmt.Errorf("create application history: %w", err)
 	}
 	return nil
