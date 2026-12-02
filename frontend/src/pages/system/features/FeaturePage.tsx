@@ -35,6 +35,26 @@ const FeaturePage: React.FC = () => {
   const [evalResult, setEvalResult] = useState('');
   const [statsOpen, setStatsOpen] = useState<FeatureFlag | null>(null);
   const [stats, setStats] = useState<FeatureAnalytics | null>(null);
+  const [toggling, setToggling] = useState<Set<string>>(new Set());
+
+  const onToggle = async (row: FeatureFlag, checked: boolean) => {
+    if (toggling.has(row.id)) return;
+    setToggling((prev) => new Set(prev).add(row.id));
+    try {
+      await toggleFeature(row.id, checked, 'admin-ui');
+      message.success(t('feature.toggled'));
+      await load();
+      void loadAudits();
+    } catch {
+      // 请求层已统一提示错误；开关为受控状态，失败即保持原值
+    } finally {
+      setToggling((prev) => {
+        const next = new Set(prev);
+        next.delete(row.id);
+        return next;
+      });
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -124,13 +144,9 @@ const FeaturePage: React.FC = () => {
       render: (v: boolean, row) => (
         <Switch
           checked={v}
-          disabled={!canManage}
-          onChange={async (checked) => {
-            await toggleFeature(row.id, checked, 'admin-ui');
-            message.success(t('feature.toggled'));
-            void load();
-            void loadAudits();
-          }}
+          loading={toggling.has(row.id)}
+          disabled={!canManage || toggling.has(row.id)}
+          onChange={(checked) => void onToggle(row, checked)}
         />
       ),
     },
