@@ -86,13 +86,21 @@ func renderTemplate(tplText string, variables map[string]interface{}) (*bytes.Bu
 	return &buf, nil
 }
 
-// TemplateToResponse 将模板模型转为响应 DTO
-func TemplateToResponse(t *model.NotificationTemplate) *dto.NotificationTemplateResponse {
+// TemplateToResponse 将模板模型转为响应 DTO；JSON 字段损坏时返回错误而不是静默降级。
+func TemplateToResponse(t *model.NotificationTemplate) (*dto.NotificationTemplateResponse, error) {
 	var channels []string
-	_ = json.Unmarshal([]byte(t.Channels), &channels)
+	if t.Channels != "" {
+		if err := json.Unmarshal([]byte(t.Channels), &channels); err != nil {
+			return nil, fmt.Errorf("parse template channels: %w", err)
+		}
+	}
 
 	var schema map[string]string
-	_ = json.Unmarshal([]byte(t.VariablesSchema), &schema)
+	if t.VariablesSchema != "" {
+		if err := json.Unmarshal([]byte(t.VariablesSchema), &schema); err != nil {
+			return nil, fmt.Errorf("parse template variables schema: %w", err)
+		}
+	}
 
 	return &dto.NotificationTemplateResponse{
 		ID:              t.ID.String(),
@@ -106,5 +114,5 @@ func TemplateToResponse(t *model.NotificationTemplate) *dto.NotificationTemplate
 		Status:          t.Status,
 		CreatedAt:       t.CreatedAt,
 		UpdatedAt:       t.UpdatedAt,
-	}
+	}, nil
 }
