@@ -2,7 +2,6 @@ import { createSlice, createAsyncThunk, PayloadAction } from '@reduxjs/toolkit';
 import { login as loginApi } from '@/api/auth';
 import type { LoginRequest, LoginResponse } from '@/types/api';
 import { apiErrorCode, handleApiError } from '@/api/error';
-import { setToken as saveToken, removeToken } from '@/utils/storage';
 import type { RootState } from '@/store';
 
 interface AuthState {
@@ -42,12 +41,10 @@ const authSlice = createSlice({
     logout(state) {
       state.token = '';
       state.isAuthenticated = false;
-      removeToken();
     },
     setToken(state, action: PayloadAction<{ accessToken: string }>) {
       state.token = action.payload.accessToken;
       state.isAuthenticated = true;
-      saveToken(action.payload.accessToken);
     },
     clearError(state) {
       state.error = null;
@@ -63,7 +60,6 @@ const authSlice = createSlice({
         state.loading = false;
         state.token = action.payload.access_token;
         state.isAuthenticated = true;
-        saveToken(action.payload.access_token);
       })
       .addCase(login.rejected, (state, action) => {
         state.loading = false;
