@@ -71,11 +71,6 @@ export function deleteUser(id: string): Promise<void> {
   return request.delete(`/users/${id}`);
 }
 
-// 重置密码
-export function resetUserPassword(id: string, newPassword: string): Promise<void> {
-  return request.post(`/users/${id}/reset-password`, { new_password: newPassword });
-}
-
 export interface ProfileUpdate {
   real_name?: string;
   email?: string;
