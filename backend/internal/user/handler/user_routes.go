@@ -34,7 +34,13 @@ func RegisterUserRoutes(r *gin.RouterGroup, handler *UserHandler, cache rbacServ
 			middleware.DataScopeMiddleware(db, deptRepo, cache),
 			handler.GetUser,
 		)
-		users.POST("", middleware.RequirePermission("user:create"), middleware.PermissionRequired(cache), handler.CreateUser)
+		users.POST("",
+			middleware.RequirePermission("user:create"),
+			middleware.RequireDataScope("user"),
+			middleware.PermissionRequired(cache),
+			middleware.DataScopeMiddleware(db, deptRepo, cache),
+			handler.CreateUser,
+		)
 		users.PUT("/:id",
 			middleware.RequirePermission("user:update"),
 			middleware.RequireDataScope("user"),
@@ -42,6 +48,12 @@ func RegisterUserRoutes(r *gin.RouterGroup, handler *UserHandler, cache rbacServ
 			middleware.DataScopeMiddleware(db, deptRepo, cache),
 			handler.UpdateUser,
 		)
-		users.DELETE("/:id", middleware.RequirePermission("user:delete"), middleware.PermissionRequired(cache), handler.DeleteUser)
+		users.DELETE("/:id",
+			middleware.RequirePermission("user:delete"),
+			middleware.RequireDataScope("user"),
+			middleware.PermissionRequired(cache),
+			middleware.DataScopeMiddleware(db, deptRepo, cache),
+			handler.DeleteUser,
+		)
 	}
 }

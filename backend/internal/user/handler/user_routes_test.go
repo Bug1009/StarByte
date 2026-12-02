@@ -48,7 +48,9 @@ func TestUserManagementRequiresPermissions(t *testing.T) {
 // scopeService 记录路由传入的数据权限条件，用于验证中间件确实挂载。
 type scopeService struct {
 	service.UserService
-	listScope *rbacmodel.DataScopeCondition
+	listScope   *rbacmodel.DataScopeCondition
+	createScope *rbacmodel.DataScopeCondition
+	deleteScope *rbacmodel.DataScopeCondition
 }
 
 func (s *scopeService) List(_ context.Context, _ uuid.UUID, _ *dto.ListUserRequest, scope *rbacmodel.DataScopeCondition) ([]dto.UserListResponse, int64, error) {
@@ -56,19 +58,47 @@ func (s *scopeService) List(_ context.Context, _ uuid.UUID, _ *dto.ListUserReque
 	return nil, 0, nil
 }
 
-// TestUserListRouteAppliesDataScope 证明列表路由接入了数据权限中间件。
+func (s *scopeService) Create(_ context.Context, _ *dto.CreateUserRequest, scope *rbacmodel.DataScopeCondition) (*dto.UserInfoResponse, error) {
+	s.createScope = scope
+	return &dto.UserInfoResponse{}, nil
+}
+
+func (s *scopeService) Delete(_ context.Context, _, _ uuid.UUID, scope *rbacmodel.DataScopeCondition) error {
+	s.deleteScope = scope
+	return nil
+}
+
+func (s *scopeService) GetByID(context.Context, uuid.UUID) (*dto.UserInfoResponse, error) {
+	return nil, nil
+}
+
+// TestUserManagementRoutesApplyDataScope 证明列表/创建/删除路由都接入了数据权限中间件。
 // db 为 nil 时中间件按 fail-closed 写入 "1 = 0"，因此只要 scope 非空即说明已挂载。
-func TestUserListRouteAppliesDataScope(t *testing.T) {
+func TestUserManagementRoutesApplyDataScope(t *testing.T) {
 	id := uuid.NewString()
 	svc := &scopeService{}
+	cache := routeCache{permissions: []string{"user:read", "user:create", "user:delete"}}
 	r := testutil.NewEngine()
 	r.Use(func(c *gin.Context) { c.Set(auth.ContextKeyUserID, id); c.Next() })
-	RegisterUserRoutes(r.Group(""), NewUserHandler(svc), routeCache{permissions: []string{"user:read"}}, nil, nil)
+	RegisterUserRoutes(r.Group(""), NewUserHandler(svc), cache, nil, nil)
 
 	w := testutil.JSONRequest(t, r, "GET", "/users", nil, nil)
 	require.Equal(t, http.StatusOK, w.Code)
 	require.NotNil(t, svc.listScope)
 	require.Equal(t, "1 = 0", svc.listScope.Query)
+
+	w = testutil.JSONRequest(t, r, "POST", "/users", map[string]interface{}{
+		"username": "new-user",
+		"password": "pass1234",
+	}, nil)
+	require.Equal(t, http.StatusCreated, w.Code)
+	require.NotNil(t, svc.createScope)
+	require.Equal(t, "1 = 0", svc.createScope.Query)
+
+	w = testutil.JSONRequest(t, r, "DELETE", "/users/"+id, nil, nil)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NotNil(t, svc.deleteScope)
+	require.Equal(t, "1 = 0", svc.deleteScope.Query)
 }
 
 func TestProfileUsesCallerAndIgnoresPrivilegeFields(t *testing.T) {

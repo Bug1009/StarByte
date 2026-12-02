@@ -161,7 +161,7 @@ func TestCreate_InvalidDepartmentID(t *testing.T) {
 		Username:     "alice",
 		Password:     "pass1234",
 		DepartmentID: "bad-dept",
-	})
+	}, nil)
 	assert.Nil(t, result)
 	requireAppError(t, err, response.CodeBadRequest)
 }
@@ -175,7 +175,7 @@ func TestCreate_InvalidPositionID(t *testing.T) {
 		Username:   "alice",
 		Password:   "pass1234",
 		PositionID: "bad-pos",
-	})
+	}, nil)
 	assert.Nil(t, result)
 	requireAppError(t, err, response.CodeBadRequest)
 }
@@ -350,4 +350,113 @@ func TestGetByIDScopedAllowsSelfScope(t *testing.T) {
 	result, err := svc.GetByIDScoped(context.Background(), selfID, selfID, &rbacmodel.DataScopeCondition{Query: "1 = 0", IsSelf: true})
 	require.NoError(t, err)
 	assert.Equal(t, selfID.String(), result.ID)
+}
+
+// TestCreate_RejectsDepartmentOutsideScope 证明受限范围不能往范围外部门建号。
+func TestCreate_RejectsDepartmentOutsideScope(t *testing.T) {
+	repo := &mockUserRepo{}
+	svc := newTestUserService(repo)
+	deptA, deptB := uuid.New(), uuid.New()
+	repo.On("GetByUsername", mock.Anything, "alice").Return((*model.User)(nil), nil)
+
+	result, err := svc.Create(context.Background(), &dto.CreateUserRequest{
+		Username:     "alice",
+		Password:     "pass1234",
+		DepartmentID: deptB.String(),
+	}, &rbacmodel.DataScopeCondition{
+		Query: "department_id IN ?",
+		Args:  []interface{}{[]uuid.UUID{deptA}},
+	})
+
+	assert.Nil(t, result)
+	requireAppError(t, err, response.CodeForbidden)
+	repo.AssertNotCalled(t, "Create", mock.Anything, mock.Anything, mock.Anything)
+}
+
+// TestCreate_AllowsDepartmentInScope 证明范围内部门可正常建号。
+func TestCreate_AllowsDepartmentInScope(t *testing.T) {
+	repo := &mockUserRepo{}
+	svc := newTestUserService(repo)
+	deptA := uuid.New()
+	repo.On("GetByUsername", mock.Anything, "alice").Return((*model.User)(nil), nil)
+	repo.On("Create", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	repo.On("GetByID", mock.Anything, mock.Anything).Return(&model.User{Username: "alice"}, nil)
+
+	result, err := svc.Create(context.Background(), &dto.CreateUserRequest{
+		Username:     "alice",
+		Password:     "pass1234",
+		DepartmentID: deptA.String(),
+	}, &rbacmodel.DataScopeCondition{
+		Query: "department_id IN ?",
+		Args:  []interface{}{[]uuid.UUID{deptA}},
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, "alice", result.Username)
+}
+
+// TestDelete_RejectsOutOfScopeUser 证明删除入口不会越过数据范围。
+func TestDelete_RejectsOutOfScopeUser(t *testing.T) {
+	repo := new(mockUserRepo)
+	svc := NewUserService(nil, repo, &config.JWTConfig{}, nil, nil)
+	targetID := uuid.New()
+	deptA, deptB := uuid.New(), uuid.New()
+	repo.On("GetByID", mock.Anything, targetID).
+		Return(&model.User{ID: targetID, DepartmentID: &deptB}, nil)
+
+	err := svc.Delete(context.Background(), uuid.New(), targetID, &rbacmodel.DataScopeCondition{
+		Query: "department_id IN ?",
+		Args:  []interface{}{[]uuid.UUID{deptA}},
+	})
+
+	requireAppError(t, err, response.CodeForbidden)
+	repo.AssertNotCalled(t, "Delete", mock.Anything, mock.Anything)
+}
+
+// TestDelete_AllowsInScopeUser 证明范围内用户可正常删除。
+func TestDelete_AllowsInScopeUser(t *testing.T) {
+	repo := new(mockUserRepo)
+	svc := NewUserService(nil, repo, &config.JWTConfig{}, nil, nil)
+	targetID := uuid.New()
+	deptA := uuid.New()
+	repo.On("GetByID", mock.Anything, targetID).
+		Return(&model.User{ID: targetID, DepartmentID: &deptA}, nil)
+	repo.On("Delete", mock.Anything, targetID).Return(nil)
+
+	err := svc.Delete(context.Background(), uuid.New(), targetID, &rbacmodel.DataScopeCondition{
+		Query: "department_id IN ?",
+		Args:  []interface{}{[]uuid.UUID{deptA}},
+	})
+
+	require.NoError(t, err)
+	repo.AssertExpectations(t)
+}
+
+// TestEnsureDepartmentInScope 覆盖部门范围的已知形态。
+func TestEnsureDepartmentInScope(t *testing.T) {
+	deptA, deptB := uuid.New(), uuid.New()
+	cases := []struct {
+		name   string
+		scope  *rbacmodel.DataScopeCondition
+		deptID *uuid.UUID
+		allow  bool
+	}{
+		{"nil 范围不限", nil, &deptA, true},
+		{"空条件不限", &rbacmodel.DataScopeCondition{}, &deptA, true},
+		{"部门命中", &rbacmodel.DataScopeCondition{Query: "department_id IN ?", Args: []interface{}{[]uuid.UUID{deptA}}}, &deptA, true},
+		{"部门未命中", &rbacmodel.DataScopeCondition{Query: "department_id IN ?", Args: []interface{}{[]uuid.UUID{deptB}}}, &deptA, false},
+		{"受限范围禁止无部门", &rbacmodel.DataScopeCondition{Query: "department_id IN ?", Args: []interface{}{[]uuid.UUID{deptA}}}, nil, false},
+		{"仅本人禁止建号", &rbacmodel.DataScopeCondition{Query: "1 = 0", IsSelf: true}, &deptA, false},
+		{"拒绝全部", &rbacmodel.DataScopeCondition{Query: "1 = 0"}, &deptA, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ensureDepartmentInScope(tc.scope, tc.deptID)
+			if tc.allow {
+				assert.NoError(t, err)
+			} else {
+				requireAppError(t, err, response.CodeForbidden)
+			}
+		})
+	}
 }
