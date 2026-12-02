@@ -60,7 +60,15 @@ func (s *templateService) Create(ctx context.Context, req *dto.CreateTemplateReq
 		return nil, fmt.Errorf("create template: %w", err)
 	}
 
-	return TemplateToResponse(tpl), nil
+	return templateToResponse(tpl)
+}
+
+func templateToResponse(tpl *model.NotificationTemplate) (*dto.NotificationTemplateResponse, error) {
+	resp, err := TemplateToResponse(tpl)
+	if err != nil {
+		return nil, fmt.Errorf("decode template %s: %w", tpl.Code, err)
+	}
+	return resp, nil
 }
 
 func (s *templateService) GetByID(ctx context.Context, id uuid.UUID) (*dto.NotificationTemplateResponse, error) {
@@ -68,7 +76,7 @@ func (s *templateService) GetByID(ctx context.Context, id uuid.UUID) (*dto.Notif
 	if err != nil {
 		return nil, response.NewError(response.CodeNotificationTplNotFound, "通知模板不存在")
 	}
-	return TemplateToResponse(tpl), nil
+	return templateToResponse(tpl)
 }
 
 func (s *templateService) List(ctx context.Context, req *dto.ListTemplatesRequest) ([]*dto.NotificationTemplateResponse, int64, error) {
@@ -79,7 +87,11 @@ func (s *templateService) List(ctx context.Context, req *dto.ListTemplatesReques
 
 	result := make([]*dto.NotificationTemplateResponse, 0, len(list))
 	for _, tpl := range list {
-		result = append(result, TemplateToResponse(tpl))
+		resp, err := templateToResponse(tpl)
+		if err != nil {
+			return nil, 0, err
+		}
+		result = append(result, resp)
 	}
 	return result, total, nil
 }
@@ -116,7 +128,7 @@ func (s *templateService) Update(ctx context.Context, id uuid.UUID, req *dto.Upd
 		return nil, fmt.Errorf("update template: %w", err)
 	}
 
-	return TemplateToResponse(tpl), nil
+	return templateToResponse(tpl)
 }
 
 func (s *templateService) Delete(ctx context.Context, id uuid.UUID) error {
