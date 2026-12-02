@@ -68,6 +68,34 @@ func TestFinanceCRUDAndSummary(t *testing.T) {
 	assert.Equal(t, response.CodeFinanceNotFound, err.(*response.AppError).Code)
 }
 
+func TestFinanceListPaginationMatchesQuery(t *testing.T) {
+	mem := newMem()
+	svc := New(mem)
+	ctx := context.Background()
+	viewer := uuid.New()
+
+	cases := []struct {
+		name               string
+		page, size         int
+		wantPage, wantSize int
+	}{
+		{"默认分页", 0, 0, 1, 20},
+		{"负值归正", -3, -8, 1, 20},
+		{"每页条数有上限", 2, 500, 2, 100},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, page, size, err := svc.List(ctx, viewer, &dto.ListRecordRequest{Page: tc.page, PageSize: tc.size}, nil)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantPage, page)
+			assert.Equal(t, tc.wantSize, size)
+			require.NotNil(t, mem.lastListReq)
+			assert.Equal(t, tc.wantPage, mem.lastListReq.Page)
+			assert.Equal(t, tc.wantSize, mem.lastListReq.PageSize)
+		})
+	}
+}
+
 func TestDateOnlyUsesShanghaiCalendar(t *testing.T) {
 	// 2026-09-07 00:00 GMT+8 serializes to 2026-09-06T16:00:00Z
 	got := dateOnly(time.Date(2026, 9, 6, 16, 0, 0, 0, time.UTC))

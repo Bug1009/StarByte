@@ -75,7 +75,7 @@ func (r *repository) List(ctx context.Context, req *dto.ListRecordRequest, scope
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	page, size := normalizePage(req.Page, req.PageSize)
+	page, size := NormalizePage(req.Page, req.PageSize)
 	var rows []model.RecordNamed
 	err := q.Order("r.occurred_at DESC, r.created_at DESC").Offset((page - 1) * size).Limit(size).Find(&rows).Error
 	return rows, total, err
@@ -173,7 +173,8 @@ func (r *repository) Summary(ctx context.Context, from, to, categoryID string, s
 	return totals, cats, err
 }
 
-func normalizePage(page, pageSize int) (int, int) {
+// NormalizePage 统一分页口径：页码至少为 1，pageSize 默认 20、上限 100。
+func NormalizePage(page, pageSize int) (int, int) {
 	if page <= 0 {
 		page = 1
 	}
