@@ -23,7 +23,7 @@ type UserRepo interface {
 	Update(ctx context.Context, tx *gorm.DB, user *model.User) error
 	Delete(ctx context.Context, id uuid.UUID) error
 	HardDelete(ctx context.Context, id uuid.UUID) error
-	List(ctx context.Context, page, pageSize int, keyword string, status *int, departmentID uuid.UUID) ([]model.User, int64, error)
+	List(ctx context.Context, page, pageSize int, keyword string, status *int, departmentID uuid.UUID, viewer uuid.UUID, scope *rbacmodel.DataScopeCondition) ([]model.User, int64, error)
 	UpdateLastLogin(ctx context.Context, id uuid.UUID, ip string) error
 	GetByIdentity(ctx context.Context, identityType, identityValue string) (*model.User, error)
 	CreateIdentity(ctx context.Context, ident *model.UserIdentity) error
@@ -118,7 +118,7 @@ func releaseAccountBindings(tx *gorm.DB, id uuid.UUID) error {
 	}).Error
 }
 
-func (r *userRepo) List(ctx context.Context, page, pageSize int, keyword string, status *int, departmentID uuid.UUID) ([]model.User, int64, error) {
+func (r *userRepo) List(ctx context.Context, page, pageSize int, keyword string, status *int, departmentID uuid.UUID, viewer uuid.UUID, scope *rbacmodel.DataScopeCondition) ([]model.User, int64, error) {
 	var users []model.User
 	var total int64
 
@@ -135,6 +135,16 @@ func (r *userRepo) List(ctx context.Context, page, pageSize int, keyword string,
 
 	if departmentID != uuid.Nil {
 		query = query.Where("department_id = ?", departmentID)
+	}
+
+	// 数据权限：IsSelf 改写为“仅本人”，其余条件参数化下推，避免列表绕过范围。
+	if scope != nil {
+		switch {
+		case scope.IsSelf:
+			query = query.Where("id = ?", viewer)
+		case scope.Query != "":
+			query = query.Where(scope.Query, scope.Args...)
+		}
 	}
 
 	// 统计总数

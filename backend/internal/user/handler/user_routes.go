@@ -20,7 +20,13 @@ func RegisterUserRoutes(r *gin.RouterGroup, handler *UserHandler, cache rbacServ
 
 	users := r.Group("/users")
 	{
-		users.GET("", middleware.RequirePermission("user:read"), middleware.PermissionRequired(cache), handler.ListUser)
+		users.GET("",
+			middleware.RequirePermission("user:read"),
+			middleware.RequireDataScope("user"),
+			middleware.PermissionRequired(cache),
+			middleware.DataScopeMiddleware(db, deptRepo, cache),
+			handler.ListUser,
+		)
 		users.GET("/:id",
 			middleware.RequirePermission("user:read"),
 			middleware.RequireDataScope("user"),
