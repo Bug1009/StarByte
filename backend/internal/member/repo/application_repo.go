@@ -21,6 +21,10 @@ type ApplicationRepo interface {
 	ListByUser(ctx context.Context, userID uuid.UUID) ([]model.ApplicationWithNames, error)
 	HasOpenApplication(ctx context.Context, userID uuid.UUID) (bool, error)
 	CreateHistory(ctx context.Context, h *model.ApplicationHistory) error
+	// CreateWithHistory 在同一事务内创建申请与首条历史，避免只写入申请。
+	CreateWithHistory(ctx context.Context, app *model.MemberApplication, h *model.ApplicationHistory) error
+	// UpdateWithHistory 在同一事务内更新申请并追加历史。
+	UpdateWithHistory(ctx context.Context, app *model.MemberApplication, h *model.ApplicationHistory) error
 	ListHistory(ctx context.Context, applicationID uuid.UUID) ([]model.ApplicationHistory, error)
 	ListDepartments(ctx context.Context) ([]model.NamedItem, error)
 	Stats(ctx context.Context, start, end, groupBy string, scope *rbacModel.DataScopeCondition) ([]model.StatBucket, error)
@@ -128,6 +132,24 @@ func (r *applicationRepo) HasOpenApplication(ctx context.Context, userID uuid.UU
 
 func (r *applicationRepo) CreateHistory(ctx context.Context, h *model.ApplicationHistory) error {
 	return r.db.WithContext(ctx).Create(h).Error
+}
+
+func (r *applicationRepo) CreateWithHistory(ctx context.Context, app *model.MemberApplication, h *model.ApplicationHistory) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(app).Error; err != nil {
+			return err
+		}
+		return tx.Create(h).Error
+	})
+}
+
+func (r *applicationRepo) UpdateWithHistory(ctx context.Context, app *model.MemberApplication, h *model.ApplicationHistory) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(app).Error; err != nil {
+			return err
+		}
+		return tx.Create(h).Error
+	})
 }
 
 func (r *applicationRepo) ListHistory(ctx context.Context, applicationID uuid.UUID) ([]model.ApplicationHistory, error) {

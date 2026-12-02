@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/Yogdunana/StarByte/backend/internal/member/dto"
@@ -32,8 +33,7 @@ func TestSubmit_OK(t *testing.T) {
 	svc := NewMemberService(apps, &mockProfRepo{}, nil)
 	userID := uuid.New()
 	apps.On("HasOpenApplication", mock.Anything, userID).Return(false, nil)
-	apps.On("Create", mock.Anything, mock.AnythingOfType("*model.MemberApplication")).Return(nil)
-	apps.On("CreateHistory", mock.Anything, mock.AnythingOfType("*model.ApplicationHistory")).Return(nil)
+	apps.On("CreateWithHistory", mock.Anything, mock.AnythingOfType("*model.MemberApplication"), mock.AnythingOfType("*model.ApplicationHistory")).Return(nil)
 	apps.On("GetByIDWithNames", mock.Anything, mock.AnythingOfType("uuid.UUID")).Return(&model.ApplicationWithNames{
 		MemberApplication: model.MemberApplication{
 			ID: uuid.New(), UserID: userID, Type: 1, RealName: "张三", Status: model.AppPending,
@@ -48,16 +48,32 @@ func TestSubmit_OK(t *testing.T) {
 	require.Equal(t, "张三", out.RealName)
 }
 
+func TestSubmit_HistoryFailureReturnsError(t *testing.T) {
+	apps := &mockAppRepo{}
+	svc := NewMemberService(apps, &mockProfRepo{}, nil)
+	userID := uuid.New()
+	apps.On("HasOpenApplication", mock.Anything, userID).Return(false, nil)
+	apps.On("CreateWithHistory", mock.Anything, mock.AnythingOfType("*model.MemberApplication"), mock.AnythingOfType("*model.ApplicationHistory")).
+		Return(errors.New("history insert failed"))
+
+	_, err := svc.Submit(context.Background(), userID, &dto.SubmitApplicationRequest{
+		ApplicantType: 1, RealName: "张三", StudentNo: "2024001",
+		Reason: "加入", ContactPhone: "13800000000", ContactEmail: "a@b.com",
+	})
+	require.Error(t, err)
+	apps.AssertNotCalled(t, "Create", mock.Anything, mock.Anything)
+	apps.AssertNotCalled(t, "CreateHistory", mock.Anything, mock.Anything)
+}
+
 func TestSubmit_MemberDropsDepartment(t *testing.T) {
 	apps := &mockAppRepo{}
 	svc := NewMemberService(apps, &mockProfRepo{}, nil)
 	userID := uuid.New()
 	apps.On("HasOpenApplication", mock.Anything, userID).Return(false, nil)
-	apps.On("Create", mock.Anything, mock.AnythingOfType("*model.MemberApplication")).Run(func(args mock.Arguments) {
+	apps.On("CreateWithHistory", mock.Anything, mock.AnythingOfType("*model.MemberApplication"), mock.AnythingOfType("*model.ApplicationHistory")).Run(func(args mock.Arguments) {
 		app := args.Get(1).(*model.MemberApplication)
 		require.Nil(t, app.DepartmentID)
 	}).Return(nil)
-	apps.On("CreateHistory", mock.Anything, mock.AnythingOfType("*model.ApplicationHistory")).Return(nil)
 	apps.On("GetByIDWithNames", mock.Anything, mock.AnythingOfType("uuid.UUID")).Return(&model.ApplicationWithNames{
 		MemberApplication: model.MemberApplication{
 			ID: uuid.New(), UserID: userID, Type: 1, RealName: "张三", Status: model.AppPending,
@@ -108,8 +124,7 @@ func TestResubmit_BackToPending(t *testing.T) {
 	apps.On("GetByID", mock.Anything, id).Return(&model.MemberApplication{
 		ID: id, UserID: userID, Status: model.AppSupplement, Type: 1, RequiredFields: model.JSONStrings{"experience"},
 	}, nil)
-	apps.On("Update", mock.Anything, mock.AnythingOfType("*model.MemberApplication")).Return(nil)
-	apps.On("CreateHistory", mock.Anything, mock.AnythingOfType("*model.ApplicationHistory")).Return(nil)
+	apps.On("UpdateWithHistory", mock.Anything, mock.AnythingOfType("*model.MemberApplication"), mock.AnythingOfType("*model.ApplicationHistory")).Return(nil)
 	apps.On("GetByIDWithNames", mock.Anything, id).Return(&model.ApplicationWithNames{
 		MemberApplication: model.MemberApplication{ID: id, UserID: userID, Status: model.AppPending, Type: 1},
 	}, nil)
