@@ -384,7 +384,7 @@ func TestCreate_AllowsDepartmentInScope(t *testing.T) {
 
 	result, err := svc.Create(context.Background(), &dto.CreateUserRequest{
 		Username:     "alice",
-		Password:     "pass1234",
+		Password:     "StrongPass1!",
 		DepartmentID: deptA.String(),
 	}, &rbacmodel.DataScopeCondition{
 		Query: "department_id IN ?",
@@ -460,6 +460,40 @@ func TestUpdateScopedRejectsDepartmentOutsideScope(t *testing.T) {
 
 	requireAppError(t, err, response.CodeForbidden)
 	repo.AssertNotCalled(t, "Update", mock.Anything, mock.Anything)
+}
+
+// TestCreate_RejectsWeakPassword 证明管理员建号同样执行密码强度策略。
+func TestCreate_RejectsWeakPassword(t *testing.T) {
+	repo := &mockUserRepo{}
+	svc := newTestUserService(repo)
+	repo.On("GetByUsername", mock.Anything, "alice").Return((*model.User)(nil), nil)
+
+	result, err := svc.Create(context.Background(), &dto.CreateUserRequest{
+		Username: "alice",
+		Password: "Abc12345",
+	}, nil)
+
+	assert.Nil(t, result)
+	requireAppError(t, err, response.CodePasswordTooWeak)
+	repo.AssertNotCalled(t, "Create", mock.Anything, mock.Anything, mock.Anything)
+}
+
+// TestCreate_AcceptsStrongPassword 证明强密码可正常创建。
+func TestCreate_AcceptsStrongPassword(t *testing.T) {
+	repo := &mockUserRepo{}
+	svc := newTestUserService(repo)
+	repo.On("GetByUsername", mock.Anything, "alice").Return((*model.User)(nil), nil)
+	repo.On("Create", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	repo.On("GetByID", mock.Anything, mock.Anything).Return(&model.User{Username: "alice"}, nil)
+
+	result, err := svc.Create(context.Background(), &dto.CreateUserRequest{
+		Username: "alice",
+		Password: "StrongPass1!",
+	}, nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, "alice", result.Username)
+	repo.AssertExpectations(t)
 }
 
 // TestEnsureDepartmentInScope 覆盖部门范围的已知形态。

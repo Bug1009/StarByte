@@ -279,6 +279,12 @@ func (s *userService) Create(ctx context.Context, req *dto.CreateUserRequest, sc
 		return nil, err
 	}
 
+	// 管理员建号与注册/改密使用同一套密码强度策略，避免通过管理接口创建弱口令账号。
+	if !utils.ValidatePasswordStrength(req.Password) {
+		return nil, response.NewError(response.CodePasswordTooWeak,
+			"密码强度不足：至少 10 位，需包含大写字母、小写字母、数字和特殊字符")
+	}
+
 	passwordHash, err := utils.HashPassword(req.Password)
 	if err != nil {
 		return nil, fmt.Errorf("hash password: %w", err)
