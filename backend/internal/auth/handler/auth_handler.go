@@ -50,6 +50,11 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	}
 
 	setRefreshCookie(c, result.RefreshToken, result.RefreshExpiresIn)
+	if isBrowserClient(c) {
+		// 浏览器已通过 HttpOnly Cookie 拿到 refresh token，响应体不再回传，
+		// 避免 XSS 直接从 JSON 读取长期令牌（Cookie 无法被脚本读取）。
+		result.RefreshToken = ""
+	}
 	response.OK(c, result)
 }
 
@@ -84,6 +89,9 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 
 	// 旋转后的 refresh token 必须同步写回 Cookie
 	setRefreshCookie(c, result.RefreshToken, result.RefreshExpiresIn)
+	if isBrowserClient(c) {
+		result.RefreshToken = ""
+	}
 	response.OK(c, result)
 }
 
@@ -492,6 +500,21 @@ func requestIsHTTPS(c *gin.Context) bool {
 		return true
 	}
 	return strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https")
+}
+
+// isBrowserClient 判定请求是否来自浏览器页面。
+// 浏览器会自动携带 Origin（跨站/同站 POST）或 Referer；部分同源请求可能两者都缺，
+// 因此允许前端显式声明 X-Client-Type: web 兜底。
+// 说明：X-Client-Type 可被脚本伪造，Origin/Referer 才是主要依据；移动端/服务端调用
+// 不带这些头，仍会收到 body 中的 refresh_token。
+func isBrowserClient(c *gin.Context) bool {
+	if strings.TrimSpace(c.GetHeader("Origin")) != "" {
+		return true
+	}
+	if strings.TrimSpace(c.GetHeader("Referer")) != "" {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(c.GetHeader("X-Client-Type")), "web")
 }
 
 // setCASReferrerPolicy 禁止浏览器把本站 Origin 当作 Referer 带给 authserver。
