@@ -39,12 +39,13 @@ type UserService interface {
 	GetCurrentUser(ctx context.Context, userID string) (*dto.UserInfoResponse, error)
 	// List 接收数据权限条件；scope 为 nil 时等同无限制（内部调用或测试）。
 	List(ctx context.Context, viewer uuid.UUID, req *dto.ListUserRequest, scope *rbacmodel.DataScopeCondition) ([]dto.UserListResponse, int64, error)
-	Create(ctx context.Context, req *dto.CreateUserRequest) (*dto.UserInfoResponse, error)
+	// Create/Delete 接收数据权限条件；scope 为 nil 时等同无限制（内部调用或测试）。
+	Create(ctx context.Context, req *dto.CreateUserRequest, scope *rbacmodel.DataScopeCondition) (*dto.UserInfoResponse, error)
 	Update(ctx context.Context, id uuid.UUID, req *dto.UpdateUserRequest) (*dto.UserInfoResponse, error)
 	// GetByIDScoped / UpdateScoped 在数据权限范围内读取/更新用户；scope 为 nil 时等同无限制。
 	GetByIDScoped(ctx context.Context, viewer, id uuid.UUID, scope *rbacmodel.DataScopeCondition) (*dto.UserInfoResponse, error)
 	UpdateScoped(ctx context.Context, viewer, id uuid.UUID, req *dto.UpdateUserRequest, scope *rbacmodel.DataScopeCondition) (*dto.UserInfoResponse, error)
-	Delete(ctx context.Context, id uuid.UUID) error
+	Delete(ctx context.Context, viewer, id uuid.UUID, scope *rbacmodel.DataScopeCondition) error
 	UpdateProfile(ctx context.Context, userID string, req *dto.UpdateProfileRequest) error
 }
 
@@ -253,7 +254,7 @@ func (s *userService) List(ctx context.Context, viewer uuid.UUID, req *dto.ListU
 	return result, total, nil
 }
 
-func (s *userService) Create(ctx context.Context, req *dto.CreateUserRequest) (*dto.UserInfoResponse, error) {
+func (s *userService) Create(ctx context.Context, req *dto.CreateUserRequest, scope *rbacmodel.DataScopeCondition) (*dto.UserInfoResponse, error) {
 	// 检查用户名
 	existing, err := s.userRepo.GetByUsername(ctx, req.Username)
 	if err != nil {
@@ -261,6 +262,21 @@ func (s *userService) Create(ctx context.Context, req *dto.CreateUserRequest) (*
 	}
 	if existing != nil {
 		return nil, response.NewError(2001, "用户名已存在")
+	}
+
+	deptID, err := parseOptionalUUID(req.DepartmentID, "部门ID")
+	if err != nil {
+		return nil, err
+	}
+	posID, err := parseOptionalUUID(req.PositionID, "职位ID")
+	if err != nil {
+		return nil, err
+	}
+
+	// 受限数据范围下，新用户必须落在操作人可管理的部门内；否则会创建出
+	// 操作人自己都看不到的账号，等同于绕过数据权限。
+	if err := ensureDepartmentInScope(scope, deptID); err != nil {
+		return nil, err
 	}
 
 	passwordHash, err := utils.HashPassword(req.Password)
@@ -276,20 +292,12 @@ func (s *userService) Create(ctx context.Context, req *dto.CreateUserRequest) (*
 		Email:           req.Email,
 		Phone:           req.Phone,
 		EmailVerifiedAt: timePtr(time.Now()),
+		DepartmentID:    deptID,
+		PositionID:      posID,
 	}
 	if req.Gender != nil {
 		user.Gender = *req.Gender
 	}
-	deptID, err := parseOptionalUUID(req.DepartmentID, "部门ID")
-	if err != nil {
-		return nil, err
-	}
-	user.DepartmentID = deptID
-	posID, err := parseOptionalUUID(req.PositionID, "职位ID")
-	if err != nil {
-		return nil, err
-	}
-	user.PositionID = posID
 
 	err = s.userRepo.Create(ctx, nil, user)
 	if err != nil {
@@ -415,13 +423,52 @@ func userInScope(scope *rbacmodel.DataScopeCondition, viewer uuid.UUID, user *mo
 	return false
 }
 
-func (s *userService) Delete(ctx context.Context, id uuid.UUID) error {
+// ensureDepartmentInScope 校验目标部门是否落在数据权限范围内。
+// 受限范围下 department_id 为空也会被拒绝，避免创建/迁移出范围外的账号。
+func ensureDepartmentInScope(scope *rbacmodel.DataScopeCondition, deptID *uuid.UUID) error {
+	if scope == nil || scope.IsEmpty() {
+		return nil
+	}
+	if deptID == nil || scope.IsSelf || scope.Query == "1 = 0" ||
+		!strings.HasPrefix(scope.Query, "department_id IN") {
+		return response.NewError(response.CodeForbidden, "无权操作该部门范围内的用户")
+	}
+	for _, id := range scopeDepartmentIDs(scope) {
+		if id == *deptID {
+			return nil
+		}
+	}
+	return response.NewError(response.CodeForbidden, "无权操作该部门范围内的用户")
+}
+
+// scopeDepartmentIDs 从数据权限条件中提取部门 ID 集合。
+func scopeDepartmentIDs(scope *rbacmodel.DataScopeCondition) []uuid.UUID {
+	var ids []uuid.UUID
+	for _, arg := range scope.Args {
+		switch items := arg.(type) {
+		case []uuid.UUID:
+			ids = append(ids, items...)
+		case []interface{}:
+			for _, item := range items {
+				if deptID, ok := item.(uuid.UUID); ok {
+					ids = append(ids, deptID)
+				}
+			}
+		}
+	}
+	return ids
+}
+
+func (s *userService) Delete(ctx context.Context, viewer, id uuid.UUID, scope *rbacmodel.DataScopeCondition) error {
 	user, err := s.userRepo.GetByID(ctx, id)
 	if err != nil {
 		return fmt.Errorf("get user: %w", err)
 	}
 	if user == nil {
 		return response.NewError(response.CodeNotFound, "用户不存在")
+	}
+	if !userInScope(scope, viewer, user) {
+		return response.NewError(response.CodeForbidden, "无权操作该用户")
 	}
 
 	return s.userRepo.Delete(ctx, id)

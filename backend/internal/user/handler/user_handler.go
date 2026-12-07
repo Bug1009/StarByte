@@ -231,7 +231,7 @@ func (h *UserHandler) CreateUser(c *gin.Context) {
 		return
 	}
 
-	result, err := h.userService.Create(c.Request.Context(), &req)
+	result, err := h.userService.Create(c.Request.Context(), &req, middleware.GetDataScopeFromContext(c))
 	if err != nil {
 		response.Error(c, err)
 		return
@@ -311,7 +311,13 @@ func (h *UserHandler) DeleteUser(c *gin.Context) {
 
 	captureUserBefore(c, h.userService, id)
 
-	err = h.userService.Delete(c.Request.Context(), id)
+	viewer, err := currentViewerID(c)
+	if err != nil {
+		response.Error(c, response.NewUnauthorizedError("用户未认证"))
+		return
+	}
+
+	err = h.userService.Delete(c.Request.Context(), viewer, id, middleware.GetDataScopeFromContext(c))
 	if err != nil {
 		response.Error(c, err)
 		return
