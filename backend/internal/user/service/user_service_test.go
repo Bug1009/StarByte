@@ -432,6 +432,36 @@ func TestDelete_AllowsInScopeUser(t *testing.T) {
 	repo.AssertExpectations(t)
 }
 
+// TestUpdateScopedRejectsSelf 证明管理员接口不允许操作自己的账号。
+func TestUpdateScopedRejectsSelf(t *testing.T) {
+	repo := new(mockUserRepo)
+	svc := NewUserService(nil, repo, &config.JWTConfig{}, nil, nil)
+	selfID := uuid.New()
+	repo.On("GetByID", mock.Anything, selfID).Return(&model.User{ID: selfID}, nil)
+
+	_, err := svc.UpdateScoped(context.Background(), selfID, selfID, &dto.UpdateUserRequest{}, nil)
+
+	requireAppError(t, err, response.CodeForbidden)
+	repo.AssertNotCalled(t, "Update", mock.Anything, mock.Anything)
+}
+
+// TestUpdateScopedRejectsDepartmentOutsideScope 证明改部门不能逃出数据范围。
+func TestUpdateScopedRejectsDepartmentOutsideScope(t *testing.T) {
+	repo := new(mockUserRepo)
+	svc := NewUserService(nil, repo, &config.JWTConfig{}, nil, nil)
+	targetID := uuid.New()
+	deptA, deptB := uuid.New(), uuid.New()
+	repo.On("GetByID", mock.Anything, targetID).
+		Return(&model.User{ID: targetID, DepartmentID: &deptA}, nil)
+
+	_, err := svc.UpdateScoped(context.Background(), uuid.New(), targetID,
+		&dto.UpdateUserRequest{DepartmentID: deptB.String()},
+		&rbacmodel.DataScopeCondition{Query: "department_id IN ?", Args: []interface{}{[]uuid.UUID{deptA}}})
+
+	requireAppError(t, err, response.CodeForbidden)
+	repo.AssertNotCalled(t, "Update", mock.Anything, mock.Anything)
+}
+
 // TestEnsureDepartmentInScope 覆盖部门范围的已知形态。
 func TestEnsureDepartmentInScope(t *testing.T) {
 	deptA, deptB := uuid.New(), uuid.New()
