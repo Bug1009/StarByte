@@ -356,7 +356,7 @@ func (s *userService) Update(ctx context.Context, id uuid.UUID, req *dto.UpdateU
 
 // GetByIDScoped 在数据权限范围内读取用户详情。
 func (s *userService) GetByIDScoped(ctx context.Context, viewer, id uuid.UUID, scope *rbacmodel.DataScopeCondition) (*dto.UserInfoResponse, error) {
-	if err := s.ensureUserInScope(ctx, viewer, id, scope); err != nil {
+	if _, err := s.targetInScope(ctx, viewer, id, scope); err != nil {
 		return nil, err
 	}
 	return s.GetByID(ctx, id)
@@ -364,28 +364,114 @@ func (s *userService) GetByIDScoped(ctx context.Context, viewer, id uuid.UUID, s
 
 // UpdateScoped 在数据权限范围内更新用户。
 func (s *userService) UpdateScoped(ctx context.Context, viewer, id uuid.UUID, req *dto.UpdateUserRequest, scope *rbacmodel.DataScopeCondition) (*dto.UserInfoResponse, error) {
-	if err := s.ensureUserInScope(ctx, viewer, id, scope); err != nil {
+	target, err := s.targetInScope(ctx, viewer, id, scope)
+	if err != nil {
 		return nil, err
+	}
+	if viewer == id {
+		return nil, response.NewError(response.CodeForbidden, "不能通过该接口修改自己的账号")
+	}
+	if err := s.ensureCanManageUser(ctx, viewer, target); err != nil {
+		return nil, err
+	}
+	// 改部门同样受数据权限约束，否则可把范围内的用户“搬”到范围外再接管。
+	if req.DepartmentID != "" {
+		deptID, err := parseOptionalUUID(req.DepartmentID, "部门ID")
+		if err != nil {
+			return nil, err
+		}
+		if deptID != nil {
+			if err := ensureDepartmentInScope(scope, deptID); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return s.Update(ctx, id, req)
 }
 
-// ensureUserInScope 校验目标用户是否落在当前操作人的数据权限范围内。
-func (s *userService) ensureUserInScope(ctx context.Context, viewer, id uuid.UUID, scope *rbacmodel.DataScopeCondition) error {
-	if scope == nil || scope.IsEmpty() {
-		return nil
-	}
+// targetInScope 读取目标用户并校验其是否落在当前操作人的数据权限范围内。
+func (s *userService) targetInScope(ctx context.Context, viewer, id uuid.UUID, scope *rbacmodel.DataScopeCondition) (*model.User, error) {
 	user, err := s.userRepo.GetByID(ctx, id)
 	if err != nil {
-		return fmt.Errorf("get user: %w", err)
+		return nil, fmt.Errorf("get user: %w", err)
 	}
 	if user == nil {
-		return response.NewError(response.CodeNotFound, "用户不存在")
+		return nil, response.NewError(response.CodeNotFound, "用户不存在")
 	}
-	if userInScope(scope, viewer, user) {
+	if !userInScope(scope, viewer, user) {
+		return nil, response.NewError(response.CodeForbidden, "无权操作该用户")
+	}
+	return user, nil
+}
+
+// roleRank 描述用户在有效角色中的最高层级。minSort 越小层级越高（与角色列表排序一致），
+// isSuper 用于把 super_admin 从普通排序中单独提出来。
+type roleRank struct {
+	hasRole bool
+	isSuper bool
+	minSort int
+}
+
+// ensureCanManageUser 校验操作人是否有权管理目标用户：
+// 只允许操作角色层级严格低于自己的账号；同级、上级以及任何 super_admin 账号一律拒绝。
+// 无角色账号视为最低层级。
+func (s *userService) ensureCanManageUser(ctx context.Context, viewer uuid.UUID, target *model.User) error {
+	if s.db == nil {
+		// 单元测试注入 nil DB（无 Postgres）时无法查询角色层级；生产构造始终传入 DB。
 		return nil
 	}
-	return response.NewError(response.CodeForbidden, "无权操作该用户")
+	viewerRank, err := s.loadRoleRank(ctx, viewer)
+	if err != nil {
+		return err
+	}
+	targetRank, err := s.loadRoleRank(ctx, target.ID)
+	if err != nil {
+		return err
+	}
+	if !viewerRank.hasRole {
+		return response.NewError(response.CodeForbidden, "无权操作该用户")
+	}
+	if targetRank.isSuper {
+		return response.NewError(response.CodeForbidden, "无权操作该用户")
+	}
+	if viewerRank.isSuper {
+		return nil
+	}
+	if !targetRank.hasRole {
+		return nil
+	}
+	if targetRank.minSort <= viewerRank.minSort {
+		return response.NewError(response.CodeForbidden, "无权操作同级或上级角色的用户")
+	}
+	return nil
+}
+
+// loadRoleRank 查询用户当前有效的已启用角色，返回最高层级。
+func (s *userService) loadRoleRank(ctx context.Context, userID uuid.UUID) (roleRank, error) {
+	var rows []struct {
+		Code      string
+		SortOrder int
+	}
+	err := s.db.WithContext(ctx).
+		Table("user_roles AS ur").
+		Select("r.code AS code, r.sort_order AS sort_order").
+		Joins("JOIN roles r ON r.id = ur.role_id").
+		Where("ur.user_id = ? AND r.status = 0 AND (ur.expired_at IS NULL OR ur.expired_at > NOW())", userID).
+		Scan(&rows).Error
+	if err != nil {
+		return roleRank{}, fmt.Errorf("load user roles: %w", err)
+	}
+	rank := roleRank{}
+	for _, row := range rows {
+		if !rank.hasRole || row.SortOrder < rank.minSort {
+			rank.minSort = row.SortOrder
+		}
+		rank.hasRole = true
+		if row.Code == rbacmodel.RoleCodeSuperAdmin {
+			rank.isSuper = true
+		}
+	}
+	return rank, nil
 }
 
 // userInScope 判定目标用户是否落在数据范围内。
