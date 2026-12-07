@@ -37,7 +37,8 @@ type UserService interface {
 	// 用户管理
 	GetByID(ctx context.Context, id uuid.UUID) (*dto.UserInfoResponse, error)
 	GetCurrentUser(ctx context.Context, userID string) (*dto.UserInfoResponse, error)
-	List(ctx context.Context, req *dto.ListUserRequest) ([]dto.UserListResponse, int64, error)
+	// List 接收数据权限条件；scope 为 nil 时等同无限制（内部调用或测试）。
+	List(ctx context.Context, viewer uuid.UUID, req *dto.ListUserRequest, scope *rbacmodel.DataScopeCondition) ([]dto.UserListResponse, int64, error)
 	Create(ctx context.Context, req *dto.CreateUserRequest) (*dto.UserInfoResponse, error)
 	Update(ctx context.Context, id uuid.UUID, req *dto.UpdateUserRequest) (*dto.UserInfoResponse, error)
 	// GetByIDScoped / UpdateScoped 在数据权限范围内读取/更新用户；scope 为 nil 时等同无限制。
@@ -211,7 +212,7 @@ func (s *userService) GetCurrentUser(ctx context.Context, userID string) (*dto.U
 	return s.GetByID(ctx, uid)
 }
 
-func (s *userService) List(ctx context.Context, req *dto.ListUserRequest) ([]dto.UserListResponse, int64, error) {
+func (s *userService) List(ctx context.Context, viewer uuid.UUID, req *dto.ListUserRequest, scope *rbacmodel.DataScopeCondition) ([]dto.UserListResponse, int64, error) {
 	var deptID uuid.UUID
 	if req.DepartmentID != "" {
 		parsed, err := parseRequiredUUID(req.DepartmentID, "部门ID")
@@ -221,7 +222,7 @@ func (s *userService) List(ctx context.Context, req *dto.ListUserRequest) ([]dto
 		deptID = parsed
 	}
 
-	users, total, err := s.userRepo.List(ctx, req.Page, req.PageSize, req.Keyword, req.Status, deptID)
+	users, total, err := s.userRepo.List(ctx, req.Page, req.PageSize, req.Keyword, req.Status, deptID, viewer, scope)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list users: %w", err)
 	}

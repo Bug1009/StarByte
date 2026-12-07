@@ -8,6 +8,7 @@ import (
 
 	"github.com/Yogdunana/StarByte/backend/internal/auth/dto"
 	authmodel "github.com/Yogdunana/StarByte/backend/internal/auth/model"
+	rbacmodel "github.com/Yogdunana/StarByte/backend/internal/rbac/model"
 	"github.com/Yogdunana/StarByte/backend/internal/user/activation"
 	"github.com/Yogdunana/StarByte/backend/internal/user/model"
 	"github.com/Yogdunana/StarByte/backend/pkg/config"
@@ -61,8 +62,8 @@ func (m *mockUserRepo) HardDelete(ctx context.Context, id uuid.UUID) error {
 	return args.Error(0)
 }
 
-func (m *mockUserRepo) List(ctx context.Context, page, pageSize int, keyword string, status *int, deptID uuid.UUID) ([]model.User, int64, error) {
-	args := m.Called(ctx, page, pageSize, keyword, status, deptID)
+func (m *mockUserRepo) List(ctx context.Context, page, pageSize int, keyword string, status *int, deptID uuid.UUID, viewer uuid.UUID, scope *rbacmodel.DataScopeCondition) ([]model.User, int64, error) {
+	args := m.Called(ctx, page, pageSize, keyword, status, deptID, viewer, scope)
 	return args.Get(0).([]model.User), args.Get(1).(int64), args.Error(2)
 }
 
